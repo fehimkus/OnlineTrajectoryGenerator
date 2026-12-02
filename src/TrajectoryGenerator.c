@@ -2,6 +2,8 @@
 
 #include <math.h>
 
+#define BISECTION_STEPS 15              // fixed cost, the jerk search runs every scan. internal, not in the header
+
 // std::min / std::max, written out so the compiler emits a plain minsd / maxsd instead of libm's
 // NaN aware fmin / fmax. same result for every value that can reach them
 static inline double dmin(double a, double b)
@@ -27,8 +29,8 @@ void MotionLimitsInit(MotionLimits *limits)
     limits->InVelocityWindow = 1e-3;
 }
 
-// quadratic equation solver, returns non zero if a real root exists
-int solveQuadratic(double a, double b, double c, double *x1, double *x2)
+// quadratic equation solver, returns non zero if a real root exists. internal, not in the header
+static int solveQuadratic(double a, double b, double c, double *x1, double *x2)
 {
     double discriminant = b * b - 4 * a * c;    // is there a root
 
@@ -60,7 +62,7 @@ static double CalcBrakeDistance(double cur_vel, double cur_acc, double max_dec, 
     double v1, v2, v3;          // velocity at the end of each phase
     double signvelocity;        // jerk is applied opposite to the velocity
 
-    if (cur_acc * cur_vel > TOLERANCE)      // acceleration and velocity same direction ----- so we are speeding up
+    if (cur_acc * cur_vel > 0.0)      // acceleration and velocity same direction ----- so we are speeding up
     {
         // first the speeding up has to be stopped, that is the acceleration has to be zeroed.
         signvelocity = (cur_vel < 0.0) ? 1 : -1;        // velocity direction matters for the jerk
@@ -71,10 +73,10 @@ static double CalcBrakeDistance(double cur_vel, double cur_acc, double max_dec, 
         const double x1_abs = fabs(x1);     // the braking phases below run on magnitudes, same as the slowing down branch
         const double v1_abs = fabs(v1);
 
-        if (v1_abs > ((max_dec * max_dec / jerk) + TOLERANCE))        // can the velocity reached at zero acceleration be killed without hitting max deceleration?
+        if (v1_abs > (max_dec * max_dec / jerk))        // can the velocity reached at zero acceleration be killed without hitting max deceleration?
         {
             t2 = max_dec / jerk;        // time for acceleration 0 -> -max_dec
-            x2 = (v1_abs * t2) - (0.1666667 * jerk * t2 * t2 * t2);     // distance covered in this phase
+            x2 = (v1_abs * t2) - ((1.0 / 6.0) * jerk * t2 * t2 * t2);     // distance covered in this phase
             v2 = v1_abs - (0.5 * jerk * t2 * t2);       // velocity left once we sit on max_dec
 
             t3 = (v2 - (0.5 * max_dec * max_dec / jerk)) / max_dec;     // time spent at constant max_dec
@@ -82,7 +84,7 @@ static double CalcBrakeDistance(double cur_vel, double cur_acc, double max_dec, 
             v3 = v2 - (max_dec * t3);       // velocity left for the final jerk phase
 
             // Phase 4: acceleration -max_dec -> 0 (with jerk), velocity drops exactly to zero
-            x4 = (0.1666667 * max_dec * t2 * t2);
+            x4 = ((1.0 / 6.0) * max_dec * t2 * t2);
 
             brake_distance = x1_abs + x2 + x3 + x4;     // trapezoidal profile
         }
@@ -95,33 +97,33 @@ static double CalcBrakeDistance(double cur_vel, double cur_acc, double max_dec, 
             brake_distance = x1_abs + x2;
         }
     }
-    else if (cur_acc * cur_vel < -TOLERANCE)     // acceleration and velocity opposite directions ----- so we are slowing down
+    else if (cur_acc * cur_vel < 0.0)     // acceleration and velocity opposite directions ----- so we are slowing down
     {
         // we are already braking, everything below runs on magnitudes so brake_distance comes out positive
         double vel_critic;      // velocity that will be lost while pulling the acceleration to zero
         t3 = acc_abs / jerk ;       // time it takes to zero the acceleration
         vel_critic = (acc_abs * t3) - (0.5 * jerk * t3 * t3);       // velocity calculation, magnitude like vel_abs
 
-        if (vel_abs > (vel_critic + TOLERANCE))       // if the velocity is enough to stop the acceleration
+        if (vel_abs > vel_critic)       // if the velocity is enough to stop the acceleration
         {
             // we need to decide what kind of acceleration profile it has to draw.
-            if (acc_abs < (max_dec - TOLERANCE))
+            if (acc_abs < max_dec)
             {
                 // we are under the deceleration limit, jerk can still push the deceleration up
                 t1 = (max_dec - acc_abs) / jerk;        // time to raise the deceleration up to max_dec
                 v1 = vel_abs - (acc_abs * t1) - (0.5 * jerk * t1 * t1);     // velocity left once we sit on max_dec
 
-                if (v1 > ((0.5 * max_dec * max_dec / jerk) + TOLERANCE))        // is there velocity left over the final jerk phase?
+                if (v1 > (0.5 * max_dec * max_dec / jerk))        // is there velocity left over the final jerk phase?
                 {
                     // trapezoidal, max_dec is reached and held for a while
-                    x1 = (vel_abs * t1) - (0.5 * acc_abs * t1 * t1) - (0.1666667 * jerk * t1 * t1 * t1);     // distance covered while the deceleration is raised
+                    x1 = (vel_abs * t1) - (0.5 * acc_abs * t1 * t1) - ((1.0 / 6.0) * jerk * t1 * t1 * t1);     // distance covered while the deceleration is raised
 
                     t2 = (v1 - (0.5 * max_dec * max_dec / jerk)) / max_dec;     // time spent at constant max_dec
                     x2 = (v1 * t2) - (0.5 * max_dec * t2 * t2);     // distance covered at constant deceleration
                     v2 = v1 - (max_dec * t2);       // velocity left for the final jerk phase
 
                     t3 = max_dec / jerk;        // time for deceleration max_dec -> 0
-                    x3 = (0.1666667 * max_dec * t3 * t3);       // velocity drops exactly to zero here
+                    x3 = ((1.0 / 6.0) * max_dec * t3 * t3);       // velocity drops exactly to zero here
 
                     brake_distance = x1 + x2 + x3;
                 }
@@ -131,20 +133,20 @@ static double CalcBrakeDistance(double cur_vel, double cur_acc, double max_dec, 
                     double acc_peak = sqrt((jerk * vel_abs) + (0.5 * acc_abs * acc_abs));       // highest deceleration this profile reaches
 
                     t1 = (acc_peak - acc_abs) / jerk;       // time to raise the deceleration up to the peak
-                    x1 = (vel_abs * t1) - (0.5 * acc_abs * t1 * t1) - (0.1666667 * jerk * t1 * t1 * t1);     // distance covered while the deceleration is raised
+                    x1 = (vel_abs * t1) - (0.5 * acc_abs * t1 * t1) - ((1.0 / 6.0) * jerk * t1 * t1 * t1);     // distance covered while the deceleration is raised
                     v1 = vel_abs - (acc_abs * t1) - (0.5 * jerk * t1 * t1);     // velocity left at the peak
 
                     t2 = acc_peak / jerk;       // time for deceleration acc_peak -> 0
-                    x2 = (0.1666667 * acc_peak * t2 * t2);      // velocity drops exactly to zero here
+                    x2 = ((1.0 / 6.0) * acc_peak * t2 * t2);      // velocity drops exactly to zero here
 
                     brake_distance = x1 + x2;
                 }
             }
-            else if (acc_abs > (max_dec + TOLERANCE))
+            else if (acc_abs > max_dec)
             {
                 // we are over the deceleration limit, jerk has to pull the deceleration back down to max_dec
                 t1 = (acc_abs - max_dec) / jerk;        // time to lower the deceleration down to max_dec
-                x1 = (vel_abs * t1) - (0.5 * acc_abs * t1 * t1) + (0.1666667 * jerk * t1 * t1 * t1);        // distance covered while the deceleration is lowered
+                x1 = (vel_abs * t1) - (0.5 * acc_abs * t1 * t1) + ((1.0 / 6.0) * jerk * t1 * t1 * t1);        // distance covered while the deceleration is lowered
                 v1 = vel_abs - (acc_abs * t1) + (0.5 * jerk * t1 * t1);     // velocity left once we sit on max_dec
 
                 // vel_abs > vel_critic already guarantees v1 > 0.5*max_dec^2/jerk, so max_dec is always held
@@ -153,7 +155,7 @@ static double CalcBrakeDistance(double cur_vel, double cur_acc, double max_dec, 
                 v2 = v1 - (max_dec * t2);       // velocity left for the final jerk phase
 
                 t3 = max_dec / jerk;        // time for deceleration max_dec -> 0
-                x3 = (0.1666667 * max_dec * t3 * t3);       // velocity drops exactly to zero here
+                x3 = ((1.0 / 6.0) * max_dec * t3 * t3);       // velocity drops exactly to zero here
 
                 brake_distance = x1 + x2 + x3;
             }
@@ -165,12 +167,12 @@ static double CalcBrakeDistance(double cur_vel, double cur_acc, double max_dec, 
                 v2 = vel_abs - (max_dec * t2);      // velocity left for the final jerk phase
 
                 t3 = max_dec / jerk;        // time for deceleration max_dec -> 0
-                x3 = (0.1666667 * max_dec * t3 * t3);       // velocity drops exactly to zero here
+                x3 = ((1.0 / 6.0) * max_dec * t3 * t3);       // velocity drops exactly to zero here
 
                 brake_distance = x2 + x3;
             }
         }
-        else if (vel_abs < (vel_critic - TOLERANCE))      // if the velocity is NOT enough to stop the acceleration
+        else if (vel_abs < vel_critic)      // if the velocity is NOT enough to stop the acceleration
         {
             // we are over braking, the velocity hits zero before the deceleration can be zeroed
             double t_root1, t_root2;        // 0 = vel_abs - acc_abs*t + 0.5*jerk*t^2
@@ -185,7 +187,7 @@ static double CalcBrakeDistance(double cur_vel, double cur_acc, double max_dec, 
                 t1 = acc_abs / jerk;        // cannot happen while vel_abs < vel_critic, the discriminant stays positive
             }
 
-            x1 = (vel_abs * t1) - (0.5 * acc_abs * t1 * t1) + (0.1666667 * jerk * t1 * t1 * t1);     // distance covered until standstill
+            x1 = (vel_abs * t1) - (0.5 * acc_abs * t1 * t1) + ((1.0 / 6.0) * jerk * t1 * t1 * t1);     // distance covered until standstill
 
             brake_distance = x1;
         }
@@ -193,32 +195,32 @@ static double CalcBrakeDistance(double cur_vel, double cur_acc, double max_dec, 
         {
             // zeroing the deceleration lands the velocity exactly on zero, nothing else to do
             t1 = acc_abs / jerk;        // time for deceleration acc_abs -> 0
-            x1 = (0.1666667 * acc_abs * t1 * t1);       // velocity drops exactly to zero here
+            x1 = ((1.0 / 6.0) * acc_abs * t1 * t1);       // velocity drops exactly to zero here
 
             brake_distance = x1;
         }
     }
     else        // velocity or acceleration is zero ----- constant velocity or standing still
     {
-        if ((vel_abs < TOLERANCE) && (acc_abs < TOLERANCE))
+        if ((vel_abs == 0.0) && (acc_abs == 0.0))
         {
             // standing still, there is nothing to brake
             brake_distance = 0.0;
         }
-        else if (acc_abs < TOLERANCE)
+        else if (acc_abs == 0.0)
         {
             // constant velocity, the braking profile starts straight from vel_abs
-            if (vel_abs > ((max_dec * max_dec / jerk) + TOLERANCE))     // is max_dec reached at all?
+            if (vel_abs > (max_dec * max_dec / jerk))     // is max_dec reached at all?
             {
                 t1 = max_dec / jerk;        // time for acceleration 0 -> -max_dec
-                x1 = (vel_abs * t1) - (0.1666667 * jerk * t1 * t1 * t1);        // distance covered while the deceleration is raised
+                x1 = (vel_abs * t1) - ((1.0 / 6.0) * jerk * t1 * t1 * t1);        // distance covered while the deceleration is raised
                 v1 = vel_abs - (0.5 * jerk * t1 * t1);      // velocity left once we sit on max_dec
 
                 t2 = (v1 - (0.5 * max_dec * max_dec / jerk)) / max_dec;     // time spent at constant max_dec
                 x2 = (v1 * t2) - (0.5 * max_dec * t2 * t2);     // distance covered at constant deceleration
 
                 t3 = max_dec / jerk;        // time for deceleration max_dec -> 0
-                x3 = (0.1666667 * max_dec * t3 * t3);       // velocity drops exactly to zero here
+                x3 = ((1.0 / 6.0) * max_dec * t3 * t3);       // velocity drops exactly to zero here
 
                 brake_distance = x1 + x2 + x3;      // trapezoidal profile
             }
@@ -236,19 +238,19 @@ static double CalcBrakeDistance(double cur_vel, double cur_acc, double max_dec, 
             // standing still but the acceleration is not zero, the axis is about to run away.
             // the jerk has to kill that acceleration first and the axis picks up velocity on the way
             t1 = acc_abs / jerk;        // time it takes to zero the current acceleration
-            x1 = (0.3333333 * acc_abs * t1 * t1);       // distance covered while the acceleration is zeroed
+            x1 = ((1.0 / 3.0) * acc_abs * t1 * t1);       // distance covered while the acceleration is zeroed
             v1 = (0.5 * acc_abs * t1);      // velocity picked up on the way, magnitude
 
-            if (v1 > ((max_dec * max_dec / jerk) + TOLERANCE))      // is max_dec reached at all?
+            if (v1 > (max_dec * max_dec / jerk))      // is max_dec reached at all?
             {
                 t2 = max_dec / jerk;        // time for acceleration 0 -> -max_dec
-                x2 = (v1 * t2) - (0.1666667 * jerk * t2 * t2 * t2);     // distance covered while the deceleration is raised
+                x2 = (v1 * t2) - ((1.0 / 6.0) * jerk * t2 * t2 * t2);     // distance covered while the deceleration is raised
                 v2 = v1 - (0.5 * jerk * t2 * t2);       // velocity left once we sit on max_dec
 
                 t3 = (v2 - (0.5 * max_dec * max_dec / jerk)) / max_dec;     // time spent at constant max_dec
                 x3 = (v2 * t3) - (0.5 * max_dec * t3 * t3);     // distance covered at constant deceleration
 
-                x4 = (0.1666667 * max_dec * t2 * t2);       // velocity drops exactly to zero here
+                x4 = ((1.0 / 6.0) * max_dec * t2 * t2);       // velocity drops exactly to zero here
 
                 brake_distance = x1 + x2 + x3 + x4;     // trapezoidal profile
             }
@@ -297,8 +299,8 @@ static TrajectoryStep ScanStep(const MotionState *state, const MotionLimits *lim
     // late scan costs cannot be given back - max_acc * deltaTime of velocity at the limit, the
     // matching ground at the target. so the jerk itself is searched: the largest one whose end of
     // scan state still honours every limit
-    const double acc_limit_up = (vel_dir < -TOLERANCE) ? max_dec : max_acc;     // an acceleration along the frame speeds the axis up unless it is still running the other way
-    const double acc_limit_down = (vel_dir > TOLERANCE) ? max_dec : max_acc;    // one against it slows the axis down unless it is still running the other way
+    const double acc_limit_up = (vel_dir < 0.0) ? max_dec : max_acc;     // an acceleration along the frame speeds the axis up unless it is still running the other way
+    const double acc_limit_down = (vel_dir > 0.0) ? max_dec : max_acc;    // one against it slows the axis down unless it is still running the other way
     const double acc_floor = -acc_limit_down;
 
     // software limits are honoured by asking where the axis comes to rest, not where it is now
@@ -315,8 +317,14 @@ static TrajectoryStep ScanStep(const MotionState *state, const MotionLimits *lim
     const double pos_base = (vel_dir * deltaTime) + (0.5 * acc_dir * deltaTime * deltaTime);
     const double two_jerk = 2.0 * jerk;
 
-    double jerk_lo = -jerk;     // the fallback below covers the case where even this is not feasible
-    double jerk_hi = jerk;
+    // the acceleration bounds are the two-sided part of the test: a jerk too small fails acc_floor
+    // just as one too large fails acc_limit_up. both are solved for the jerk here, so the search
+    // starts inside them and every test left in the loop fails only when the jerk is too large
+    const double jerk_bottom = dmax(-jerk, ((acc_floor - acc_dir) / deltaTime));      // lowest jerk that keeps acc_end >= acc_floor
+    const double jerk_top = dmin(jerk, ((acc_limit_up - acc_dir) / deltaTime));       // highest jerk that keeps acc_end <= acc_limit_up
+
+    double jerk_lo = jerk_bottom;       // the fallback below covers the case where even this is not feasible
+    double jerk_hi = jerk_top;
     int feasible = 0;
 
     for (int i = 0; i < BISECTION_STEPS; i++)
@@ -324,7 +332,7 @@ static TrajectoryStep ScanStep(const MotionState *state, const MotionLimits *lim
         const double jerk_try = (0.5 * (jerk_lo + jerk_hi));
         const double acc_end = acc_dir + (jerk_try * deltaTime);
         const double vel_end = vel_base + (0.5 * jerk_try * deltaTime * deltaTime);
-        const double pos_end = pos_base + (0.1666667 * jerk_try * deltaTime * deltaTime * deltaTime);
+        const double pos_end = pos_base + ((1.0 / 6.0) * jerk_try * deltaTime * deltaTime * deltaTime);
 
         int ok = ((acc_end <= acc_limit_up) && (acc_end >= acc_floor))
                  && ((vel_end + ((acc_end * fabs(acc_end)) / two_jerk)) <= vel_bound);      // where the velocity settles once that acceleration is nulled
@@ -361,10 +369,10 @@ static TrajectoryStep ScanStep(const MotionState *state, const MotionLimits *lim
         }
     }
 
-    // every midpoint passed, so the boundary sits above the limit and the limit itself is feasible.
-    // without this the search only ever converges towards it and the jerk output never reads exactly
-    // +Jerk in the phases where it is saturated
-    double jerk_cmd = (jerk_hi >= jerk) ? jerk : jerk_lo;
+    // every midpoint passed, so the boundary sits above the top of the interval and the top itself is
+    // taken. without this the search only ever converges towards it and the jerk output never reads
+    // exactly +Jerk, or the acceleration exactly its limit, in the phases where they are saturated
+    double jerk_cmd = (jerk_hi >= jerk_top) ? jerk_top : jerk_lo;
 
     if (!feasible)      // nothing this scan can do keeps the axis inside every limit, so relieve the one that is already broken
     {
@@ -395,7 +403,7 @@ static TrajectoryStep ScanStep(const MotionState *state, const MotionLimits *lim
 
     const double vel_next = vel_dir + (acc_dir * deltaTime) + (0.5 * jerk_cmd * deltaTime * deltaTime);
 
-    step.State.Position = cur_pos + (dir * ((vel_dir * deltaTime) + (0.5 * acc_dir * deltaTime * deltaTime) + (0.1666667 * jerk_cmd * deltaTime * deltaTime * deltaTime)));
+    step.State.Position = cur_pos + (dir * ((vel_dir * deltaTime) + (0.5 * acc_dir * deltaTime * deltaTime) + ((1.0 / 6.0) * jerk_cmd * deltaTime * deltaTime * deltaTime)));
     step.State.Velocity = dir * vel_next;
     step.State.Acceleration = dir * acc_next;
     step.Jerk = dir * jerk_cmd;
@@ -403,17 +411,13 @@ static TrajectoryStep ScanStep(const MotionState *state, const MotionLimits *lim
     return step;
 }
 
-// the limits have to be ordered or the profile degenerates: with the jerk under the acceleration
-// limits the acceleration ramp alone outlasts the move, with the acceleration limits under the
-// velocity one the velocity ramp does, and the axis never takes a single proper step. ordered into
-// locals only, the caller's MotionLimits is const and stays as it was handed in
-static int OrderLimits(const MotionLimits *limits, double *max_acc, double *max_dec, double *jerk)
+// the caller's limits are used exactly as handed in, only checked: each one finite and above zero
+static int LimitsUsable(const MotionLimits *limits)
 {
-    *max_acc = dmax(limits->MaxAcceleration, limits->MaxVelocity);
-    *max_dec = dmax(limits->MaxDeceleration, limits->MaxVelocity);
-    *jerk = dmax(limits->Jerk, dmax(*max_acc, *max_dec));
-
-    return ((limits->MaxVelocity > 0.0) && (*jerk > 0.0));
+    return (isfinite(limits->MaxVelocity) && (limits->MaxVelocity > 0.0)
+            && isfinite(limits->MaxAcceleration) && (limits->MaxAcceleration > 0.0)
+            && isfinite(limits->MaxDeceleration) && (limits->MaxDeceleration > 0.0)
+            && isfinite(limits->Jerk) && (limits->Jerk > 0.0));
 }
 
 TrajectoryStep GenerateTrajectory(const MotionState *MOTION_RESTRICT state,
@@ -428,12 +432,14 @@ TrajectoryStep GenerateTrajectory(const MotionState *MOTION_RESTRICT state,
     step.InPosition = 0;
     step.InVelocity = 0;
 
-    double max_acc, max_dec, jerk;
-
-    if (!OrderLimits(limits, &max_acc, &max_dec, &jerk))
+    if (!LimitsUsable(limits))
     {
         return step;        // unusable limits, the axis cannot be commanded at all
     }
+
+    const double max_acc = limits->MaxAcceleration;
+    const double max_dec = limits->MaxDeceleration;
+    const double jerk = limits->Jerk;
 
     const double brake_distance = CalcBrakeDistance(state->Velocity, state->Acceleration, max_dec, jerk);
 

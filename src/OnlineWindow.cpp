@@ -423,9 +423,7 @@ void OnlineWindow::onRandomStep()
 {
     auto* rng = QRandomGenerator::global();
 
-    // the limits go in ordered: jerk >= the acceleration limits >= max velocity. the other way round
-    // the profile degenerates - the acceleration ramp alone outlasts the move and the axis never
-    // takes a proper step, so a random combination that breaks the order tests nothing
+    // ramps between 0.1 s and 1 s; the core takes any positive limits, this range just keeps the moves short
     const double vel = 10.0 + (rng->generateDouble() * 490.0);
     const double acc = vel * (1.0 + (rng->generateDouble() * 9.0));
     const double dec = vel * (1.0 + (rng->generateDouble() * 9.0));
@@ -544,7 +542,7 @@ void OnlineWindow::onTick()
             m_chartAccum = 0.0;
 
             // where the axis would come to rest if it started braking on this scan
-            const double dirMotion = (std::fabs(m_state.Velocity) > TOLERANCE)
+            const double dirMotion = (m_state.Velocity != 0.0)
                                          ? ((m_state.Velocity < 0.0) ? -1.0 : 1.0)
                                          : ((m_state.Acceleration < 0.0) ? -1.0 : 1.0);
             const double stopPos = m_state.Position + (m_step.BrakeDistance * dirMotion);
@@ -573,7 +571,7 @@ void OnlineWindow::onTick()
 void OnlineWindow::updateLabels()
 {
     const double err = m_targetInput - m_state.Position;
-    const double dirMotion = (std::fabs(m_state.Velocity) > TOLERANCE)
+    const double dirMotion = (m_state.Velocity != 0.0)
                                  ? ((m_state.Velocity < 0.0) ? -1.0 : 1.0)
                                  : ((m_state.Acceleration < 0.0) ? -1.0 : 1.0);
     const double stopPos = m_state.Position + (m_step.BrakeDistance * dirMotion);
@@ -588,7 +586,7 @@ void OnlineWindow::updateLabels()
     m_lblError->setText(num(err, 5) + tr(" mm"));
 
     const bool inPos = (std::fabs(err) < m_limits.InPositionWindow) &&
-                       (std::fabs(m_state.Velocity) < TOLERANCE);
+                       (m_state.Velocity == 0.0);
     m_lblInPos->setText(inPos ? tr("evet") : tr("hayır"));
 
     m_lblPeaks->setText(num(m_peakVel, 2) + QStringLiteral(" / ") +

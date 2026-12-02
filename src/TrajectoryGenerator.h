@@ -5,10 +5,6 @@
 extern "C" {
 #endif
 
-#define TOLERANCE 1e-6
-
-#define BISECTION_STEPS 15              // fixed cost, the jerk search runs every scan
-
 // the compiler is told the four arguments never alias, so nothing has to be reloaded after a write
 #if defined(__GNUC__) || defined(__clang__)
 #  define MOTION_RESTRICT __restrict
@@ -63,9 +59,6 @@ typedef struct
 
 // zeroes the limits and puts back the two window defaults a C struct cannot carry on its own
 void MotionLimitsInit(MotionLimits *limits);
-
-// quadratic equation solver, returns non zero if a real root exists
-int solveQuadratic(double a, double b, double c, double *x1, double *x2);
 
 // distance the axis covers if it starts braking right now, until standstill. magnitude
 double BrakeDistance(double cur_vel, double cur_acc, double max_dec, double jerk);

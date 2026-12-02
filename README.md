@@ -29,10 +29,6 @@ rest exactly on the limit, jerk-limited all the way.
 
 ![The test rig](docs/rig.png)
 
-**[20-second recording of the rig](docs/rig.mp4)** — random commands with the limits randomised too,
-then ten seconds of the handwheel being swung by hand, then random commands again. The axis never
-leaves its limits and never stops re-deciding.
-
 ## Why scan-based
 
 A point-to-point profiler answers "how do I get from A to B" once, and everything after that is a
@@ -73,7 +69,6 @@ Every number below is measured, not estimated.
 | **Direction symmetry** | 5000 mirrored move pairs, every sign flipped | `\|forward + backward\|` = **0.000e+00**, bit-identical |
 | **Real-time cost** | 200k scans, -O2 | **0.147 µs** per scan, **0.015 %** of a 1 ms cycle |
 | **Determinism** | scan path audited | no allocation, no recursion, no unbounded loop — fixed cost every cycle |
-| **Limit ordering** | `jerk >= acc/dec >= vel` | enforced inside the core, on its own copies; the caller's parameters are never written |
 
 The rig in the screenshot is the test bench: an absolute handwheel sampled *inside* the scan loop,
 four live charts against their limits, an adjustable scan period, and a random button that

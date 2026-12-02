@@ -70,3 +70,6 @@ Testing/
 
 # brake test output
 braketest_log.csv
+
+# macOS
+.DS_Store
