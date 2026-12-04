@@ -10,8 +10,8 @@ static const double EPS[] = { -1e-5, -1e-6, -1e-7, -1e-9, 0.0, 1e-9, 1e-7, 1e-6,
 
 typedef struct
 {
-    int n, bad, not_finite;
-    double worst_abs, worst_rel;
+    TestRate rate;              // excess: relative error past the tolerance
+    double worst_abs, worst_rel;    // over every state, passed or not
 } Score;
 
 static void Judge(Score *s, double v, double a, double max_dec, double jerk)
@@ -19,22 +19,25 @@ static void Judge(Score *s, double v, double a, double max_dec, double jerk)
     const double b = BrakeDistance(v, a, max_dec, jerk);
     const double r = TestReferenceBrake(v, a, max_dec, jerk, REF_STEPS);
     const double e = fabs(b - r);
+    const double rel = (r > 0.0) ? (e / r) : e;
+    const int passed = isfinite(b) && (b >= 0.0) && (e <= ((REL_TOL * r) + ABS_TOL));
 
-    s->n++;
-    if (!isfinite(b) || (b < 0.0)) s->not_finite++;
-    if (e > ((REL_TOL * r) + ABS_TOL)) s->bad++;
+    TestRateRun(&s->rate, passed, isfinite(b) ? rel : INFINITY);
     if (e > s->worst_abs) s->worst_abs = e;
     if ((r > 0.0) && ((e / r) > s->worst_rel)) s->worst_rel = e / r;
+    if (!passed && TestRateShow(&s->rate)) printf("        v %.17g a %.17g max_dec %.17g jerk %.17g: %.12g against %.12g\n", v, a, max_dec, jerk, b, r);
 }
 
 static void Report(const char *name, const Score *s)
 {
-    TEST_EXPECT((s->bad == 0) && (s->not_finite == 0), "%-38s %3d states, off the reference %d, worst %.2e mm (rel %.2e)",
-                name, s->n, s->bad + s->not_finite, s->worst_abs, s->worst_rel);
+    char what[64];
+    snprintf(what, sizeof what, "on the reference (worst %.1e mm, rel %.1e)", s->worst_abs, s->worst_rel);
+    TestRateReport(name, "states", what, "rel", &s->rate, 1);
 }
 
 int main(void)
 {
+    TestBegin("test_brake");
     printf("brake distance against the integrated optimal brake\n");
 
     // regimes, realistic states (deceleration up to 1.3x its limit, ramps 2 ms .. 2 s)
@@ -94,9 +97,17 @@ int main(void)
     }
 
     // the exact zeros, where an "is it zero" test written as "< 0" would hand back 0
-    TEST_EXPECT(BrakeDistance(0.0, 0.0, 100.0, 1000.0) == 0.0, "standing still brakes in 0");
-    TEST_EXPECT(BrakeDistance(50.0, 0.0, 100.0, 1000.0) > 0.0, "cruising, a == 0, has a brake distance");
-    TEST_EXPECT(BrakeDistance(0.187948, 5.3e-6, 0.2975, 0.1375) > 0.2, "slow axis with a tiny acceleration is not taken for standing still");
+    {
+        TestRate rate = { 0 };
+        const double standing = BrakeDistance(0.0, 0.0, 100.0, 1000.0);
+        const double cruising = BrakeDistance(50.0, 0.0, 100.0, 1000.0);
+        const double tiny_acc = BrakeDistance(0.187948, 5.3e-6, 0.2975, 0.1375);
+        TestRateRun(&rate, standing == 0.0, fabs(standing));
+        TestRateRun(&rate, cruising > 0.0, 0.0);
+        TestRateRun(&rate, tiny_acc > 0.2, 0.2 - tiny_acc);
+        if (rate.passed < rate.runs) printf("        standing %.6g (0), cruising %.6g (> 0), slow axis with a tiny acceleration %.6g (> 0.2)\n", standing, cruising, tiny_acc);
+        TestRateReport("exact zeros, cruising, tiny acceleration", "cases", "on the expected side", "mm", &rate, 1);
+    }
 
     return TestDone("test_brake");
 }

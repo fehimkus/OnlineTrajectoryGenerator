@@ -12,12 +12,15 @@ extern "C" {
 #  define MOTION_RESTRICT
 #endif
 
-// what the axis is doing right now
+// what the axis is doing right now. JerkApplicable is the jerk bound the last scan was solved with:
+// fed back with the rest of the state, it is how a jerk lowered mid-move is taken over gradually.
+// 0 (or anything not above the Jerk parameter) means the parameter
 typedef struct
 {
     double Position;                    // mm
     double Velocity;                    // mm/s, signed
     double Acceleration;                // mm/s^2, signed
+    double JerkApplicable;              // mm/s^3, written by the core, handed back by the caller
 } MotionState;
 
 // what it is not allowed to exceed. all magnitudes except the two position limits
@@ -52,7 +55,7 @@ typedef struct
 {
     MotionState State;                  // where the axis is at the end of the scan
     double Jerk;                        // what was really applied, signed (mm/s^3)
-    double BrakeDistance;               // of the state the scan was entered with, magnitude (mm)
+    double BrakeDistance;               // of the state the scan was entered with, on State.JerkApplicable, magnitude (mm)
     int InPosition;                     // the axis is parked on the target (position mode)
     int InVelocity;                     // the axis is running at the commanded velocity (velocity mode)
 } TrajectoryStep;

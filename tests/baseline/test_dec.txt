@@ -1,0 +1,26 @@
+150 150 0 plain, MaxDeceleration up | mm past target or limit
+150 150 0 plain, MaxDeceleration down | mm past target or limit
+300 300 0 plain: jerk | x param
+300 300 0 plain: acceleration | x param
+300 300 0 plain: velocity | x param
+150 150 0 limits, MaxDeceleration up | mm past target or limit
+150 150 0 limits, MaxDeceleration down | mm past target or limit
+300 300 0 limits: jerk | x param
+300 300 0 limits: acceleration | x param
+300 300 0 limits: velocity | x param
+150 150 0 limits+commands, MaxDeceleration up | mm past target or limit
+150 150 0 limits+commands, MaxDeceleration down | mm past target or limit
+300 300 0 limits+commands: jerk | x param
+300 300 0 limits+commands: acceleration | x param
+300 300 0 limits+commands: velocity | x param
+150 150 0 jog, MaxDeceleration up | mm past target or limit
+150 150 0 jog, MaxDeceleration down | mm past target or limit
+300 300 0 jog: jerk | x param
+300 300 0 jog: acceleration | x param
+300 300 0 jog: velocity | x param
+150 150 0 moving limits, MaxDeceleration up | mm past target or limit
+150 150 0 moving limits, MaxDeceleration down | mm past target or limit
+300 300 0 moving limits: jerk | x param
+300 300 0 moving limits: acceleration | x param
+300 300 0 moving limits: velocity | x param
+1500 1500 0 every move | mm past target or limit

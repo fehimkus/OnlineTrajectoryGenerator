@@ -7,7 +7,8 @@
 // up, cruising, braking, close to the target, just parked. parameters are set to base x pattern,
 // never compounded, and the patterns cover each parameter alone, all together and the mixed ones
 // (accelerate hard / brake soft and the other way round) at x0.1 .. x10.
-// checks per scan: jerk and acceleration within the parameters in force, nothing NaN. per round:
+// checks per scan: jerk and acceleration within the parameters in force, the settling velocity never
+// grown above MaxVelocity, nothing NaN. per round:
 // nothing swings around its target for ever - it settles, or it is still on its way back from an
 // overshoot the new parameters forced
 #include "test_util.h"
@@ -53,6 +54,8 @@ typedef struct
     long forced;                    // rounds whose last change left no stop short of the target
     long overshoots;                // overshoot in the other rounds, beyond InPositionWindow
     double worst_overshoot;
+    TestRate swing;                 // rounds that did not swing around their target for ever
+    TestRate over;                  // rounds not past their target unless forced; excess in mm
 } Tally;
 
 static void Scan(Sim *s)
@@ -61,7 +64,7 @@ static void Scan(Sim *s)
     const TrajectoryStep step = GenerateTrajectory(&s->st, &s->p, &s->cmd, s->dt);
     s->st = step.State;
     s->t += s->dt;
-    TestCheckScan(&s->rules, &s->p, s0, s->st, step.Jerk, s->dt);
+    TestCheckScan(&s->rules, &s->p, s0, &step, s->dt);
     if (!isfinite(s->st.Position) || !isfinite(s->st.Velocity) || !isfinite(s->st.Acceleration)) s->nan_scans++;
     s->parked = (s->cmd.Type == MOTION_COMMAND_POSITION) ? step.InPosition : step.InVelocity;
 }
@@ -151,21 +154,6 @@ static void Burst(Sim *s, int pattern, int cmd_kind, double gap, double dist)
     }
 }
 
-// furthest the hardest stop from this state gets towards the target, from where it is now: the
-// stop ends ahead, or - running away and braking too hard - it turns round with the acceleration
-// a_turn = sqrt(a^2 - 2*jerk*|v|) still on and comes back as far as BrakeDistance(0, a_turn)
-static double StopReach(const MotionState *st, const MotionLimits *p, double target)
-{
-    const double sgn = (target >= st->Position) ? 1.0 : -1.0;
-    const double v = sgn * st->Velocity, a = sgn * st->Acceleration;
-    const double brake = BrakeDistance(st->Velocity, st->Acceleration, p->MaxDeceleration, p->Jerk);
-
-    if ((v > 0.0) || ((v == 0.0) && (a >= 0.0))) return brake;      // moving, or about to move, towards it
-    const double a_turn_sq = (a * a) - (2.0 * p->Jerk * (-v));
-    if ((a > 0.0) && (a_turn_sq > 0.0)) return (-brake) + BrakeDistance(0.0, sqrt(a_turn_sq), p->MaxDeceleration, p->Jerk);
-    return -brake;
-}
-
 // waits for the round to end: parked, still on its way back, or swinging around the target
 static void Settle(Sim *s, Tally *tl)
 {
@@ -173,7 +161,7 @@ static void Settle(Sim *s, Tally *tl)
     const double t0 = s->t;
     const int pos_mode = (s->cmd.Type == MOTION_COMMAND_POSITION);
     const double side0 = pos_mode ? (s->st.Position - s->cmd.Target) : 0.0;
-    const int forced = pos_mode && (StopReach(&s->st, &s->p, s->cmd.Target) > (fabs(side0) + s->p.InPositionWindow));      // no stop from here stays short of it
+    const int forced = pos_mode && (TestStopReach(&s->st, &s->p, s->cmd.Target) > (fabs(side0) + s->p.InPositionWindow));      // no stop from here stays short of it
     double prev_e = pos_mode ? s->st.Velocity : (s->st.Velocity - s->cmd.Target), overshoot = 0.0;      // what swings: the velocity, or its error in velocity mode
     int sign_changes = 0;
 
@@ -201,19 +189,29 @@ static void Settle(Sim *s, Tally *tl)
         if ((after > budget) && ((prev_e * e) < 0.0)) sign_changes++;
         prev_e = e;
     }
+    const int swung = !s->parked && (sign_changes >= 4);
+    TestRateRun(&tl->swing, !swung, 0.0);
     if (forced)
     {
         tl->forced++;
+        TestRateForced(&tl->over);
+        TestRateRun(&tl->over, 1, 0.0);
     }
-    else if (overshoot > s->p.InPositionWindow)     // overshoot no physics forced
+    else
     {
-        tl->overshoots++;
-        tl->worst_overshoot = fmax(tl->worst_overshoot, overshoot);
+        const int past = (overshoot > s->p.InPositionWindow);      // overshoot no physics forced
+        if (past)
+        {
+            tl->overshoots++;
+            tl->worst_overshoot = fmax(tl->worst_overshoot, overshoot);
+        }
+        TestRateRun(&tl->over, !past, overshoot);
     }
 }
 
 int main(void)
 {
+    TestBegin("test_abuse");
     const double dt = 1e-3;
     const double GAPS[] = { 1e-3, 10e-3, 100e-3 };
     static const char *BASE_NAME[] = { "ordinary", "accelerates hard, brakes soft", "accelerates soft, brakes hard", "slow, long ramps", "fast, 10-scan jerk ramp" };
@@ -238,6 +236,7 @@ int main(void)
     printf("abuse: deterministic bursts of parameter and command changes at every phase of a motion (1 ms)\n");
 
     TestRules rules_all = { 0 };
+    TestRuleRates rule_rates = { 0 };
     long nan_all = 0, scripts = 0;
     Tally per_base[5] = { { 0 } };
     long swing_at[N_MOMENTS] = { 0 };
@@ -256,6 +255,7 @@ int main(void)
             s.st.Position = 0.0;
             s.st.Velocity = 0.0;
             s.st.Acceleration = 0.0;
+            s.st.JerkApplicable = 0.0;
             s.p = bases[b];
             TestWindowFor(&s.p, dt);
             TestVelocityWindowFor(&s.p, dt);
@@ -264,6 +264,7 @@ int main(void)
             s.parked = 0;
             s.nan_scans = 0;
             s.rules = (TestRules){ 0 };
+            TestNewMove(&s.rules);
             s.cmd.Type = mode ? MOTION_COMMAND_VELOCITY : MOTION_COMMAND_POSITION;
             s.cmd.Target = mode ? (0.7 * B[b][0]) : dist;
             s.seg_dist = dist;
@@ -300,30 +301,31 @@ int main(void)
                 }
             }
 
-            rules_all.scans += s.rules.scans;
-            rules_all.jerk_over += s.rules.jerk_over;
-            rules_all.acc_over += s.rules.acc_over;
-            rules_all.acc_slow_return += s.rules.acc_slow_return;
-            rules_all.zero_crossings += s.rules.zero_crossings;
+            TestRulesJudge(&rule_rates, &s.rules);
+            if (s.nan_scans > 0) rule_rates.nan_runs++;
+            TestRulesAdd(&rules_all, &s.rules);
             nan_all += s.nan_scans;
             scripts++;
         }
     }
 
-    long swinging = 0, rounds = 0;
+    TestRate swing_all = { 0 };
+    TestRate over_all = { 0 };
     for (int b = 0; b < 5; b++)
     {
         const Tally *tl = &per_base[b];
-        swinging += tl->swinging;
-        rounds += tl->rounds;
-        TEST_INFO("%-32s %ld rounds: settled %ld, on the way back from a forced overshoot %ld, swinging %ld; forced overshoot %ld, overshoot not forced %ld (worst %.3g mm); moments never reached %ld",
-                  BASE_NAME[b], tl->rounds, tl->settled, tl->travelling, tl->swinging, tl->forced, tl->overshoots, tl->worst_overshoot, tl->moments_missed);
+        TEST_INFO("%-40s %ld rounds: settled %ld, on the way back from a forced overshoot %ld; moments never reached %ld",
+                  BASE_NAME[b], tl->rounds, tl->settled, tl->travelling, tl->moments_missed);
+        TestRateReport(BASE_NAME[b], "rounds", "not swinging around the target", "", &tl->swing, 1);
+        TestRateReport(BASE_NAME[b], "rounds", "not past the target unless forced (known: info)", "mm", &tl->over, 0);
+        TestRateAdd(&swing_all, &tl->swing);
+        TestRateAdd(&over_all, &tl->over);
     }
 
-    TEST_EXPECT((rules_all.jerk_over == 0) && (rules_all.acc_over == 0) && (rules_all.acc_slow_return == 0) && (nan_all == 0),
-                "%ld scripts, %ld scans: jerk over %ld, acceleration over %ld, slow return %ld, NaN %ld",
-                scripts, rules_all.scans, rules_all.jerk_over, rules_all.acc_over, rules_all.acc_slow_return, nan_all);
-    TEST_EXPECT(swinging == 0, "swinging around the target for ever: %ld of %ld rounds", swinging, rounds);
+    TEST_INFO("%ld scripts, %ld scans", scripts, rules_all.scans);
+    TestRateReport("every base", "rounds", "not swinging around the target", "", &swing_all, 1);
+    TestRateReport("every base", "rounds", "not past the target unless forced (known: info)", "mm", &over_all, 0);
+    TestRuleRatesReport("abuse:", "scripts", &rule_rates, &rules_all);
 
     return TestDone("test_abuse");
 }

@@ -28,8 +28,6 @@ software position limits are the only thing that bounds the travel — set them 
 to rest on the limit, jerk-limited all the way (an axis that has to turn round first is still an open
 case, see below).
 
-![The test rig](docs/rig.png)
-
 ## Why scan-based
 
 A point-to-point profiler answers "how do I get from A to B" once, and everything after that is a
@@ -74,12 +72,16 @@ at a 1 ms scan unless stated. Motion parameters are randomised **independently**
 | **Real-time cost** | 200k scans, -O2 | about **0.1 µs** per scan, 0.01 % of a 1 ms cycle |
 | **Determinism** | scan path audited | no allocation, no recursion, no unbounded loop — fixed cost every cycle |
 
-The rig in the screenshot is the test bench: an absolute handwheel sampled *inside* the scan loop,
-four live charts against their limits, an adjustable scan period, and a random button that
-randomises the target and all four dynamic limits at once.
-
 `docs/paper/motion_core.pdf` explains the whole motion logic with diagrams, and how each number above
 was measured.
+
+**At a direction reversal `MaxAcceleration` is exceeded, on purpose.** Which limit applies follows
+the speed, as in PLCopen: `MaxAcceleration` while it grows, `MaxDeceleration` while it shrinks. A
+deceleration that was legal one scan before the velocity crosses zero is still on after it, and
+then speeds the axis up the other way; the core walks it back to `MaxAcceleration` at the jerk
+limit. This only happens when `MaxDeceleration > MaxAcceleration`. Avoiding it was measured and
+rejected: every way of doing so gives up braking, because the speed gained after the turn is exactly
+the excess.
 
 ## What is not verified yet
 
@@ -88,12 +90,6 @@ Stated plainly, because a motion core that oversells itself is worse than one th
 - **Software position limits.** An axis that turns round has to be able to stop on the way back.
   The target test knows this; the limit test does not yet. In a dedicated experiment with 2000 axes
   running away from a limit, about 620 swing around it instead of resting on it. This is open.
-- **`MaxAcceleration` at a direction reversal.** A deceleration that was legally `MaxDeceleration`
-  while slowing becomes an *acceleration* the moment the velocity crosses zero. When
-  `MaxDeceleration > MaxAcceleration` it is over `MaxAcceleration` until the jerk walks it back. The
-  parameters mean what PLCopen means (by speed), so this is a violation. A fix is measured but not
-  in yet: on its own it made another case worse, and it needs a change to what the core does when
-  nothing is feasible.
 - **Short jerk ramps.** When `MaxAcceleration / Jerk` is only a few scans long, moves overshoot.
   It is scan granularity: from a ramp of 20 scans on, nothing overshoots. Rule of thumb for the
   caller: `Jerk <= min(MaxAcceleration, MaxDeceleration) / (20 * deltaTime)`, `InPositionWindow`
@@ -107,31 +103,15 @@ Stated plainly, because a motion core that oversells itself is worse than one th
 
 ## Build
 
-The test rig requires Qt6 (Widgets + Charts), CMake and a C++17 compiler. The core and its tests
-need only CMake and a C compiler:
-
-```bash
-cmake -B build-core -S . -DOTG_BUILD_RIG=OFF
-cmake --build build-core -j
-(cd build-core && ctest)
-```
-
-With the rig:
+CMake and a C compiler, nothing else. Every test is a discrete, scan-by-scan simulation run by
+`ctest`:
 
 ```bash
 cmake -B build -S .
 cmake --build build -j
-./build/onlinetest
-```
-
-macOS, where Qt comes from a keg-only Homebrew formula:
-
-```bash
-brew install qt
-cmake -B build -S . -DCMAKE_PREFIX_PATH=/opt/homebrew/opt/qt
-cmake --build build -j
+(cd build && ctest)
 ```
 
 The core itself is two files — `src/TrajectoryGenerator.h` and `src/TrajectoryGenerator.c` — plain
 C99 depending on nothing but `math.h`, so it drops into a controller as it is. The header is
-`extern "C"` guarded, so C++ can include it unchanged. Qt is only for the test rig.
+`extern "C"` guarded, so C++ can include it unchanged.

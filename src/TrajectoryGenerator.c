@@ -3,6 +3,7 @@
 #include <math.h>
 
 #define BISECTION_STEPS 15              // fixed cost, the jerk search runs every scan. internal, not in the header
+#define JERK_RAISE_STEPS 20             // doublings tried for J_applicable when the parameter cannot hold the hardest stop: up to 2^20 x
 
 // std::min / std::max, written out so the compiler emits a plain minsd / maxsd instead of libm's
 // NaN aware fmin / fmax. same result for every value that can reach them
@@ -276,52 +277,249 @@ double BrakeDistance(double cur_vel, double cur_acc, double max_dec, double jerk
     return CalcBrakeDistance(cur_vel, cur_acc, max_dec, jerk);
 }
 
+// one scan turned into the direction it is solved in: the state in that frame, the bounds on its
+// acceleration, the target and the software limits. built once per scan, read by every jerk tried
+typedef struct
+{
+    double cur_pos;             // world coordinates, the sign is put back on the way out
+    double dir;                 // the direction the scan is solved in
+    double vel_dir;             // velocity in that direction
+    double acc_dir;             // acceleration in that direction
+    double dt;
+    double vel_base;            // leading terms of the end-of-scan polynomials, the same for every jerk tried
+    double pos_base;
+    double diff_pos;            // distance left to the target, negative when there is no target
+    double max_dec;
+    double acc_limit_up;        // highest acceleration the scan may end with
+    double acc_floor;           // lowest
+    int limits_on;
+    double neg_limit;
+    double pos_limit;
+    double breach_now;          // how far outside a software limit the axis already is
+    int brake_down;             // the axis moves along the frame, so braking it is a negative jerk
+} ScanFrame;
+
+static ScanFrame MakeFrame(const MotionState *state, const MotionLimits *limits, double deltaTime,
+                           double dir, double diff_pos, double max_acc, double max_dec)
+{
+    ScanFrame f;
+    f.cur_pos = state->Position;
+    f.dir = dir;
+    f.vel_dir = state->Velocity * dir;
+    f.acc_dir = state->Acceleration * dir;
+    f.dt = deltaTime;
+
+    // loop invariants of the three polynomials, hoisted without regrouping anything: the originals
+    // summed left to right, so splitting off the leading terms keeps every bit identical
+    f.vel_base = f.vel_dir + (f.acc_dir * deltaTime);
+    f.pos_base = (f.vel_dir * deltaTime) + (0.5 * f.acc_dir * deltaTime * deltaTime);
+    f.diff_pos = diff_pos;
+    f.max_dec = max_dec;
+
+    f.acc_limit_up = (f.vel_dir < 0.0) ? max_dec : max_acc;         // an acceleration along the frame speeds the axis up unless it is still running the other way
+    f.acc_floor = -((f.vel_dir > 0.0) ? max_dec : max_acc);         // one against it slows the axis down unless it is still running the other way
+
+    // software limits are honoured by asking where the axis comes to rest, not where it is now
+    f.limits_on = (limits->PositiveLimit > limits->NegativeLimit);
+    f.neg_limit = limits->NegativeLimit;
+    f.pos_limit = limits->PositiveLimit;
+    f.breach_now = f.limits_on ? dmax(0.0, dmax(f.neg_limit - f.cur_pos, f.cur_pos - f.pos_limit)) : 0.0;
+    f.brake_down = ((f.vel_dir > 0.0) || ((f.vel_dir == 0.0) && (f.acc_dir > 0.0)));      // standing, the acceleration says which way it is about to go
+
+    return f;
+}
+
+// whether the end-of-scan state jerk_try leads to still honours the velocity bound, the target and
+// the software limits, with every brake after it planned on jerk. the acceleration bounds are not
+// asked here: the search solves them for the jerk before it tries one
+static int JerkHolds(const ScanFrame *f, double jerk_try, double jerk, double vel_bound)
+{
+    const double dt = f->dt;
+    const double acc_end = f->acc_dir + (jerk_try * dt);
+    const double vel_end = f->vel_base + (0.5 * jerk_try * dt * dt);
+    const double pos_end = f->pos_base + ((1.0 / 6.0) * jerk_try * dt * dt * dt);
+    const int has_target = (f->diff_pos >= 0.0);
+
+    const int settles = ((vel_end + ((acc_end * fabs(acc_end)) / (2.0 * jerk))) <= vel_bound);       // where the velocity settles once that acceleration is nulled
+
+    if (!settles)
+    {
+        return 0;
+    }
+    if (!has_target && !f->limits_on)       // nothing to stop on, the brake distance is never asked for
+    {
+        return 1;
+    }
+
+    const double brake_end = CalcBrakeDistance(vel_end, acc_end, f->max_dec, jerk);
+
+    if (has_target)     // there is a target to stop on
+    {
+        const double diff_end = f->diff_pos - pos_end;     // distance still left to it after this scan
+        const double acc_turn_sq = (acc_end * acc_end) - (2.0 * jerk * (-vel_end));      // acceleration left when the velocity reaches zero, squared
+        double reach_end;       // furthest the stop gets towards the target, from pos_end
+
+        if (vel_end >= 0.0)     // running towards the target: the stop ends ahead, a turn after it only goes away
+        {
+            reach_end = brake_end;
+        }
+        else if ((acc_end > 0.0) && (acc_turn_sq > 0.0))       // running away, braked too hard: turns round with an acceleration still on
+        {
+            reach_end = (-brake_end) + CalcBrakeDistance(0.0, sqrt(acc_turn_sq), f->max_dec, jerk);      // back from the turn until the acceleration is null and braked
+        }
+        else        // running away, the stop ends behind with nothing left to turn it round
+        {
+            reach_end = (-brake_end);
+        }
+
+        if (!((diff_end >= 0.0) && (reach_end <= diff_end)))
+        {
+            return 0;
+        }
+    }
+
+    if (f->limits_on)       // where it would come to rest, signed and back in world coordinates
+    {
+        const double stop_pos = f->cur_pos + (f->dir * (pos_end + ((vel_end < 0.0) ? -brake_end : brake_end)));
+        const double breach_end = dmax(0.0, dmax(f->neg_limit - stop_pos, stop_pos - f->pos_limit));
+
+        // inside the limits, or at least closer to them than it already is - the second half
+        // is what lets an axis that starts outside drive back in instead of being frozen
+        return ((breach_end <= 0.0) || (breach_end < f->breach_now));
+    }
+
+    return 1;
+}
+
+// the jerk the scan is solved with, J_applicable. it is the parameter whenever the hardest stop the
+// parameter allows still keeps the velocity within MaxVelocity, both ways, and stops short of what
+// lies ahead. a jerk lowered with an acceleration on breaks that: nulling the acceleration takes
+// longer, the velocity runs on past MaxVelocity - or, braking, turns and runs back past it - and the
+// stop runs past the target or a software limit. then it is the smallest jerk that holds them, but
+// never above jerk_cap: the jerk the last scan was solved with. so the axis keeps the jerk it was
+// moving on for as long as the lowered one cannot take over, and never gets one it did not have.
+// worked out in the direction the axis moves, not in the frame: in the frame the hardest stop can be
+// either end of the search interval. a velocity command is no limit worth a harder jerk, and a miss
+// inside the window that decides parking is the scan riding its own boundary, not a jerk too small
+static double ApplicableJerk(const ScanFrame *f, double jerk, double jerk_cap, double max_vel, double pos_window, double vel_window)
+{
+    if (jerk_cap <= jerk)       // the last scan ran on the parameter, nothing to keep
+    {
+        return jerk;
+    }
+
+    const double way = f->brake_down ? 1.0 : -1.0;        // the way the axis moves, in the frame
+    const double vel_way = way * f->vel_dir;               // its speed
+    const double acc_way = way * f->acc_dir;               // its acceleration, positive while it speeds up
+    const double settle = vel_way + ((acc_way * fabs(acc_way)) / (2.0 * jerk));       // where the velocity settles once the acceleration is nulled on the parameter
+    double jerk_app = jerk;
+
+    if ((acc_way > 0.0) && (vel_way >= max_vel))       // at or past MaxVelocity and still speeding up: null it as hard as it may
+    {
+        jerk_app = jerk_cap;
+    }
+    else if ((acc_way > 0.0) && (settle > (max_vel + vel_window)))     // speeding up, would settle past MaxVelocity
+    {
+        jerk_app = dmin(jerk_cap, ((acc_way * acc_way) / (2.0 * (max_vel - vel_way))));
+    }
+    else if ((acc_way < 0.0) && (settle < (-max_vel - vel_window)))    // braking, would turn and settle past MaxVelocity the other way
+    {
+        jerk_app = dmin(jerk_cap, ((acc_way * acc_way) / (2.0 * (max_vel + vel_way))));
+    }
+
+    // stopping: the room ahead in the direction of motion, to the target or a software limit
+    int has_room = 0;
+    double room = 0.0;
+
+    if ((f->diff_pos >= 0.0) && (way > 0.0))        // the target lies ahead: clamped into the software limits, so no limit comes first
+    {
+        has_room = 1;
+        room = f->diff_pos;
+    }
+    else if (f->limits_on)      // no target ahead: the software limit in the direction of motion
+    {
+        const double to_limit = ((way * f->dir) > 0.0) ? (f->pos_limit - f->cur_pos) : (f->cur_pos - f->neg_limit);
+
+        if (to_limit >= 0.0)        // inside it
+        {
+            has_room = 1;
+            room = to_limit;
+        }
+    }
+
+    if (has_room && (CalcBrakeDistance(vel_way, acc_way, f->max_dec, jerk_app) > (room + pos_window)))
+    {
+        if (CalcBrakeDistance(vel_way, acc_way, f->max_dec, jerk_cap) > room)       // not even the jerk it had stops it in time: the best it has
+        {
+            jerk_app = jerk_cap;
+        }
+        else        // the smallest jerk that does, brake distance falls as the jerk grows
+        {
+            double jerk_fails = jerk_app;
+            double jerk_holds = jerk_cap;
+
+            for (int i = 0; i < BISECTION_STEPS; i++)
+            {
+                const double jerk_try = 0.5 * (jerk_fails + jerk_holds);
+
+                if (CalcBrakeDistance(vel_way, acc_way, f->max_dec, jerk_try) <= room)
+                {
+                    jerk_holds = jerk_try;
+                }
+                else
+                {
+                    jerk_fails = jerk_try;
+                }
+            }
+            jerk_app = jerk_holds;
+        }
+    }
+
+    return jerk_app;
+}
+
 // the scan both modes share. everything here works in the direction frame the caller picked, and
 // the sign is put back on the way out. vel_bound is what the settling velocity may not exceed in
-// that frame; diff_pos is the distance left to the target, or negative when there is no target
-static TrajectoryStep ScanStep(const MotionState *state, const MotionLimits *limits, double deltaTime,
-                               double dir, double vel_bound, double diff_pos,
-                               double max_acc, double max_dec, double jerk)
+// that frame. jerk is the parameter, jerk_app is J_applicable, and every brake after this scan is
+// planned on it. the larger jerk may take the acceleration towards braking, and bring a brake back
+// to zero - never build an acceleration that speeds the axis up: that would need it again next scan,
+// and the lowered jerk would never take over
+static TrajectoryStep ScanStep(const ScanFrame *f, double vel_bound, double jerk, double jerk_app)
 {
     TrajectoryStep step;
-    step.State = *state;
-    step.Jerk = 0.0;
     step.BrakeDistance = 0.0;
     step.InPosition = 0;
     step.InVelocity = 0;
 
-    const double cur_pos = state->Position;
-    const double vel_dir = state->Velocity * dir;       // velocity in the direction the scan is solved in
-    const double acc_dir = state->Acceleration * dir;
+    const double dt = f->dt;
+    const double vel_dir = f->vel_dir;
+    const double acc_dir = f->acc_dir;
+
+    double jerk_down;       // largest negative jerk, as a magnitude
+    double jerk_up;         // largest positive jerk
+
+    if (f->brake_down)      // moving along the frame: a negative jerk brakes, a positive one may only release a brake
+    {
+        jerk_down = jerk_app;
+        jerk_up = (acc_dir < 0.0) ? dmax(jerk, dmin(jerk_app, ((-acc_dir) / dt))) : jerk;
+    }
+    else        // moving against it: the other way round
+    {
+        jerk_up = jerk_app;
+        jerk_down = (acc_dir > 0.0) ? dmax(jerk, dmin(jerk_app, (acc_dir / dt))) : jerk;
+    }
 
     // every limit is a statement about the state the axis will be in at the END of this scan, not
     // the one it is in now. tested on the current state every switch lands a scan late, and what one
     // late scan costs cannot be given back - max_acc * deltaTime of velocity at the limit, the
     // matching ground at the target. so the jerk itself is searched: the largest one whose end of
     // scan state still honours every limit
-    const double acc_limit_up = (vel_dir < 0.0) ? max_dec : max_acc;     // an acceleration along the frame speeds the axis up unless it is still running the other way
-    const double acc_limit_down = (vel_dir > 0.0) ? max_dec : max_acc;    // one against it slows the axis down unless it is still running the other way
-    const double acc_floor = -acc_limit_down;
-
-    // software limits are honoured by asking where the axis comes to rest, not where it is now
-    const int limits_on = (limits->PositiveLimit > limits->NegativeLimit);
-    const double neg_limit = limits->NegativeLimit;
-    const double pos_limit = limits->PositiveLimit;
-    const double breach_now = limits_on ? dmax(0.0, dmax(neg_limit - cur_pos, cur_pos - pos_limit)) : 0.0;      // how far outside it already is
-
-    // loop invariants of the three polynomials below, hoisted without regrouping anything: the
-    // originals summed left to right, so splitting off the leading terms keeps every bit identical
-    const int has_target = (diff_pos >= 0.0);
-    const int needs_brake = (limits_on || has_target);       // otherwise the brake distance is never asked for
-    const double vel_base = vel_dir + (acc_dir * deltaTime);
-    const double pos_base = (vel_dir * deltaTime) + (0.5 * acc_dir * deltaTime * deltaTime);
-    const double two_jerk = 2.0 * jerk;
 
     // the acceleration bounds are the two-sided part of the test: a jerk too small fails acc_floor
     // just as one too large fails acc_limit_up. both are solved for the jerk here, so the search
     // starts inside them and every test left in the loop fails only when the jerk is too large
-    const double jerk_bottom = dmax(-jerk, ((acc_floor - acc_dir) / deltaTime));      // lowest jerk that keeps acc_end >= acc_floor
-    const double jerk_top = dmin(jerk, ((acc_limit_up - acc_dir) / deltaTime));       // highest jerk that keeps acc_end <= acc_limit_up
+    const double jerk_bottom = dmax(-jerk_down, ((f->acc_floor - acc_dir) / dt));      // lowest jerk that keeps acc_end >= acc_floor
+    const double jerk_top = dmin(jerk_up, ((f->acc_limit_up - acc_dir) / dt));         // highest jerk that keeps acc_end <= acc_limit_up
 
     double jerk_lo = jerk_bottom;       // the fallback below covers the case where even this is not feasible
     double jerk_hi = jerk_top;
@@ -330,49 +528,10 @@ static TrajectoryStep ScanStep(const MotionState *state, const MotionLimits *lim
     for (int i = 0; i <= BISECTION_STEPS; i++)      // one extra pass: the first tests the bottom itself
     {
         const double jerk_try = (i == 0) ? jerk_lo : (0.5 * (jerk_lo + jerk_hi));      // on the boundary the hardest stop is the only jerk that holds, and a bisection never reaches it
-        const double acc_end = acc_dir + (jerk_try * deltaTime);
-        const double vel_end = vel_base + (0.5 * jerk_try * deltaTime * deltaTime);
-        const double pos_end = pos_base + ((1.0 / 6.0) * jerk_try * deltaTime * deltaTime * deltaTime);
+        const double acc_end = acc_dir + (jerk_try * dt);
 
-        int ok = ((acc_end <= acc_limit_up) && (acc_end >= acc_floor))
-                 && ((vel_end + ((acc_end * fabs(acc_end)) / two_jerk)) <= vel_bound);      // where the velocity settles once that acceleration is nulled
-
-        if (ok && needs_brake)
-        {
-            const double brake_end = CalcBrakeDistance(vel_end, acc_end, max_dec, jerk);
-
-            if (has_target)     // there is a target to stop on
-            {
-                const double diff_end = diff_pos - pos_end;     // distance still left to it after this scan
-                const double acc_turn_sq = (acc_end * acc_end) - (2.0 * jerk * (-vel_end));      // acceleration left when the velocity reaches zero, squared
-                double reach_end;       // furthest the stop gets towards the target, from pos_end
-
-                if (vel_end >= 0.0)     // running towards the target: the stop ends ahead, a turn after it only goes away
-                {
-                    reach_end = brake_end;
-                }
-                else if ((acc_end > 0.0) && (acc_turn_sq > 0.0))       // running away, braked too hard: turns round with an acceleration still on
-                {
-                    reach_end = (-brake_end) + CalcBrakeDistance(0.0, sqrt(acc_turn_sq), max_dec, jerk);      // back from the turn until the acceleration is null and braked
-                }
-                else        // running away, the stop ends behind with nothing left to turn it round
-                {
-                    reach_end = (-brake_end);
-                }
-
-                ok = ((diff_end >= 0.0) && (reach_end <= diff_end));
-            }
-
-            if (ok && limits_on)        // where it would come to rest, signed and back in world coordinates
-            {
-                const double stop_pos = cur_pos + (dir * (pos_end + ((vel_end < 0.0) ? -brake_end : brake_end)));
-                const double breach_end = dmax(0.0, dmax(neg_limit - stop_pos, stop_pos - pos_limit));
-
-                // inside the limits, or at least closer to them than it already is - the second half
-                // is what lets an axis that starts outside drive back in instead of being frozen
-                ok = ((breach_end <= 0.0) || (breach_end < breach_now));
-            }
-        }
+        const int ok = ((acc_end <= f->acc_limit_up) && (acc_end >= f->acc_floor))
+                       && JerkHolds(f, jerk_try, jerk_app, vel_bound);
 
         if (ok)
         {
@@ -390,39 +549,59 @@ static TrajectoryStep ScanStep(const MotionState *state, const MotionLimits *lim
     // exactly +Jerk, or the acceleration exactly its limit, in the phases where they are saturated
     double jerk_cmd = (jerk_hi >= jerk_top) ? jerk_top : jerk_lo;
 
-    if (!feasible)      // nothing this scan can do keeps the axis inside every limit, so relieve the one that is already broken
+    // the bottom failed, but the search assumes it is the easiest jerk of all. outside a software
+    // limit it is not: there "closer than it already is" fails for a jerk too small, and only a jerk
+    // towards the goal holds. so before falling back, the top is asked too
+    if (!feasible)
     {
-        const double settle_now = vel_dir + ((acc_dir * fabs(acc_dir)) / two_jerk);
+        const double acc_top = acc_dir + (jerk_top * dt);
 
-        if (settle_now > vel_bound)     // already past the velocity it is allowed to settle at: pull that down, hardest first
+        if ((acc_top <= f->acc_limit_up) && (acc_top >= f->acc_floor) && JerkHolds(f, jerk_top, jerk_app, vel_bound))
         {
-            jerk_cmd = -jerk;
-        }
-        else if (vel_dir > 0.0)         // otherwise it is the distance that cannot be held, so brake the motion it has
-        {
-            jerk_cmd = -jerk;
-        }
-        else if (vel_dir < 0.0)
-        {
-            jerk_cmd = jerk;
-        }
-        else
-        {
-            jerk_cmd = (acc_dir > 0.0) ? -jerk : jerk;      // standing still, kill the acceleration
+            jerk_cmd = jerk_top;
+            feasible = 1;
         }
     }
 
-    double acc_next = acc_dir + (jerk_cmd * deltaTime);     // the acceleration this scan ends with
-    acc_next = dmax(acc_floor, dmin(acc_limit_up, acc_next));
-    acc_next = dmax(acc_dir - (jerk * deltaTime), dmin(acc_dir + (jerk * deltaTime), acc_next));     // a state handed in past the limit is walked back at the jerk limit, never jumped
-    jerk_cmd = (acc_next - acc_dir) / deltaTime;        // what really gets integrated, so the polynomials stay exact where the clamp bites
+    if (!feasible)      // nothing this scan can do keeps the axis inside every limit, so relieve the one that is already broken
+    {
+        const double settle_now = vel_dir + ((acc_dir * fabs(acc_dir)) / (2.0 * jerk_app));
 
-    const double vel_next = vel_dir + (acc_dir * deltaTime) + (0.5 * jerk_cmd * deltaTime * deltaTime);
+        if (settle_now > vel_bound)     // already past the velocity it is allowed to settle at: pull that down, hardest first
+        {
+            jerk_cmd = -jerk_down;
+        }
+        else if (vel_dir > 0.0)         // otherwise it is the distance that cannot be held, so brake the motion it has
+        {
+            // the hardest stop BrakeDistance stands for: build the brake, then release it so the
+            // velocity lands on zero with no acceleration left. held to the end, the brake turns the
+            // axis round with that acceleration still on and throws it back the other way
+            const int release = (acc_dir < 0.0) && (vel_dir <= ((acc_dir * acc_dir) / (2.0 * jerk_app)));
+            jerk_cmd = release ? jerk_up : -jerk_down;
+        }
+        else if (vel_dir < 0.0)         // the same, the other way
+        {
+            const int release = (acc_dir > 0.0) && ((-vel_dir) <= ((acc_dir * acc_dir) / (2.0 * jerk_app)));
+            jerk_cmd = release ? -jerk_down : jerk_up;
+        }
+        else
+        {
+            jerk_cmd = (acc_dir > 0.0) ? -jerk_down : jerk_up;      // standing still, kill the acceleration
+        }
+    }
 
-    step.State.Position = cur_pos + (dir * ((vel_dir * deltaTime) + (0.5 * acc_dir * deltaTime * deltaTime) + ((1.0 / 6.0) * jerk_cmd * deltaTime * deltaTime * deltaTime)));
-    step.State.Velocity = dir * vel_next;
-    step.State.Acceleration = dir * acc_next;
-    step.Jerk = dir * jerk_cmd;
+    double acc_next = acc_dir + (jerk_cmd * dt);     // the acceleration this scan ends with
+    acc_next = dmax(f->acc_floor, dmin(f->acc_limit_up, acc_next));
+    acc_next = dmax(acc_dir - (jerk_down * dt), dmin(acc_dir + (jerk_up * dt), acc_next));     // a state handed in past the limit is walked back at the jerk limit, never jumped
+    jerk_cmd = (acc_next - acc_dir) / dt;        // what really gets integrated, so the polynomials stay exact where the clamp bites
+
+    const double vel_next = vel_dir + (acc_dir * dt) + (0.5 * jerk_cmd * dt * dt);
+
+    step.State.Position = f->cur_pos + (f->dir * ((vel_dir * dt) + (0.5 * acc_dir * dt * dt) + ((1.0 / 6.0) * jerk_cmd * dt * dt * dt)));
+    step.State.Velocity = f->dir * vel_next;
+    step.State.Acceleration = f->dir * acc_next;
+    step.Jerk = f->dir * jerk_cmd;
+    step.State.JerkApplicable = jerk_app;
 
     return step;
 }
@@ -455,27 +634,93 @@ TrajectoryStep GenerateTrajectory(const MotionState *MOTION_RESTRICT state,
 
     const double max_acc = limits->MaxAcceleration;
     const double max_dec = limits->MaxDeceleration;
-    const double jerk = limits->Jerk;
 
-    const double brake_distance = CalcBrakeDistance(state->Velocity, state->Acceleration, max_dec, jerk);
-
-    step.BrakeDistance = brake_distance;        // of the state this scan was entered with
-
-    // the brake distance above belongs to the state this scan started with, so the axis is
-    // only walked forward after that value has been taken
+    // no scan to solve, so the jerk is the parameter. the brake distance belongs to the state this
+    // scan started with, so it is handed out even when the axis is not walked forward
     if (deltaTime <= 0.0)
     {
+        step.BrakeDistance = CalcBrakeDistance(state->Velocity, state->Acceleration, max_dec, limits->Jerk);
         return step;
     }
 
     double dir;                     // the direction the scan is solved in
     double vel_bound;               // the settling velocity may not pass this, in that frame
     double diff_pos = -1.0;         // distance left to the target, negative when there is no target
+    double vel_cmd = 0.0;           // the velocity command, clamped to MaxVelocity
+    const int limits_on = (limits->PositiveLimit > limits->NegativeLimit);
+    double target = command->Target;        // where a position command stops: inside the software limits
 
     if (command->Type == MOTION_COMMAND_POSITION)
     {
-        diff_pos = fabs(command->Target - state->Position);
+        // a target past a software limit is the limit. the axis stops there, by the same stop test as
+        // on any target - the way back after a turn included - and drives back to it from outside
+        // whatever it was told. it is not in position there: the target it was given is not reached
+        if (limits_on)
+        {
+            target = dmax(limits->NegativeLimit, dmin(limits->PositiveLimit, target));
+        }
 
+        diff_pos = fabs(target - state->Position);
+        dir = (target < state->Position) ? -1.0 : 1.0;
+        vel_bound = limits->MaxVelocity;
+    }
+    else
+    {
+        vel_cmd = dmax(-limits->MaxVelocity, dmin(limits->MaxVelocity, command->Target));      // a command above the axis limit is not honoured
+
+        // solved in the direction the velocity has to move in, so "do not pass the command" stays the
+        // same one sided test the position mode uses against max_vel. without software limits there
+        // is no target to stop on, so diff_pos stays negative and the axis runs on for ever
+        dir = (vel_cmd < state->Velocity) ? -1.0 : 1.0;
+        vel_bound = vel_cmd * dir;
+
+        // with software limits a jog is a move to the limit it runs at, the jog speed its velocity
+        // bound. far from the limit that is the same jog; near it the stop is the position mode's,
+        // turn included, and the command no longer stands in the way of braking for it. a jog of 0
+        // outside a limit drives back in. the at-velocity park below still applies
+        if (limits_on)
+        {
+            const int beyond_pos = (state->Position > limits->PositiveLimit);
+            const int beyond_neg = (state->Position < limits->NegativeLimit);
+            int has_goal = 1;
+            double goal = 0.0;
+
+            if (vel_cmd > 0.0)          // running at the positive limit
+            {
+                goal = limits->PositiveLimit;
+            }
+            else if (vel_cmd < 0.0)     // running at the negative one
+            {
+                goal = limits->NegativeLimit;
+            }
+            else if (beyond_pos || beyond_neg)      // told to stand, but outside: back to the limit it is past
+            {
+                goal = beyond_pos ? limits->PositiveLimit : limits->NegativeLimit;
+            }
+            else        // told to stand, inside: a plain velocity command
+            {
+                has_goal = 0;
+            }
+
+            if (has_goal)
+            {
+                diff_pos = fabs(goal - state->Position);
+                dir = (goal < state->Position) ? -1.0 : 1.0;
+                vel_bound = (vel_cmd != 0.0) ? fabs(vel_cmd) : limits->MaxVelocity;
+            }
+        }
+    }
+
+    const ScanFrame frame = MakeFrame(state, limits, deltaTime, dir, diff_pos, max_acc, max_dec);
+    const double jerk_cap = (isfinite(state->JerkApplicable) && (state->JerkApplicable > limits->Jerk)) ? state->JerkApplicable : limits->Jerk;       // the jerk the last scan ran on
+    const double jerk = ApplicableJerk(&frame, limits->Jerk, jerk_cap, limits->MaxVelocity, limits->InPositionWindow, limits->InVelocityWindow);       // J_applicable: every brake, bound and park test below runs on it
+    const double brake_distance = CalcBrakeDistance(state->Velocity, state->Acceleration, max_dec, jerk);
+
+    step.State.JerkApplicable = jerk;
+    step.BrakeDistance = brake_distance;        // of the state this scan was entered with
+
+    if (command->Type == MOTION_COMMAND_POSITION)
+    {
         // in position: close enough, slow enough to stop inside the window as well, and with an
         // acceleration small enough that parking it is not a jerk step
         if ((diff_pos < limits->InPositionWindow) && (brake_distance < limits->InPositionWindow)
@@ -483,17 +728,12 @@ TrajectoryStep GenerateTrajectory(const MotionState *MOTION_RESTRICT state,
         {
             step.State.Velocity = 0.0;
             step.State.Acceleration = 0.0;
-            step.InPosition = 1;
+            step.InPosition = (target == command->Target);     // parked on a limit short of the target is not in position
             return step;
         }
-
-        dir = (command->Target < state->Position) ? -1.0 : 1.0;
-        vel_bound = limits->MaxVelocity;
     }
     else
     {
-        const double vel_cmd = dmax(-limits->MaxVelocity, dmin(limits->MaxVelocity, command->Target));      // a command above the axis limit is not honoured
-
         // at velocity: the same idea as the in position window, one axis up. without it the settling
         // velocity only ever converges towards the command and the acceleration never quite reaches
         // zero. it may only be taken while the software limits still allow another scan at that
@@ -501,7 +741,7 @@ TrajectoryStep GenerateTrajectory(const MotionState *MOTION_RESTRICT state,
         int may_park = ((fabs(state->Velocity - vel_cmd) < limits->InVelocityWindow)
                         && (fabs(state->Acceleration) <= (jerk * deltaTime)));
 
-        if (may_park && (limits->PositiveLimit > limits->NegativeLimit))
+        if (may_park && limits_on)
         {
             const double brake_cmd = CalcBrakeDistance(vel_cmd, 0.0, max_dec, jerk);
             const double stop_pos = state->Position + (vel_cmd * deltaTime) + ((vel_cmd < 0.0) ? -brake_cmd : brake_cmd);
@@ -516,16 +756,9 @@ TrajectoryStep GenerateTrajectory(const MotionState *MOTION_RESTRICT state,
             step.InVelocity = 1;
             return step;
         }
-
-        // solved in the direction the velocity has to move in, so "do not pass the command" stays the
-        // same one sided test the position mode uses against max_vel. there is no target to stop on,
-        // so diff_pos stays negative and only the software limits bound the travel - in this mode
-        // they are the only thing that ever brings the axis to a stop
-        dir = (vel_cmd < state->Velocity) ? -1.0 : 1.0;
-        vel_bound = vel_cmd * dir;
     }
 
-    step = ScanStep(state, limits, deltaTime, dir, vel_bound, diff_pos, max_acc, max_dec, jerk);
+    step = ScanStep(&frame, vel_bound, limits->Jerk, jerk);
     step.BrakeDistance = brake_distance;
 
     return step;

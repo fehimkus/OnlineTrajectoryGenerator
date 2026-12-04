@@ -1,0 +1,128 @@
+// the scan period. deltaTime is a plain parameter of the core, so it is varied here:
+//   scaling  a move that overshoots at 1 ms is run again at 0.1 ms; granularity has to shrink with
+//            the scan, at least to half - a residual that does not shrink is a formula error
+//   jitter   every scan its own period, mild (0.5 .. 1.5 ms) and harsh (0.1 .. 3 ms)
+//   steps    the period jumps mid-move, 1 ms -> 4 ms -> 0.25 ms -> 1 ms
+// per move: the jerk, acceleration and velocity rules on every scan (against that scan's period),
+// nothing NaN, settled, and never past the target by more than the position window allows
+#include "test_util.h"
+
+enum { DT_FIXED, DT_JITTER_MILD, DT_JITTER_HARSH, DT_STEPS };
+
+static double Period(int mode, double dt, long n)
+{
+    switch (mode)
+    {
+    case DT_JITTER_MILD:  return dt * (0.5 + TestUniform());
+    case DT_JITTER_HARSH: return dt * TestLogUniform(0.1, 3.0);
+    case DT_STEPS:        { const long k = (n / 300) % 4; return dt * ((k == 1) ? 4.0 : ((k == 2) ? 0.25 : 1.0)); }
+    default:              return dt;
+    }
+}
+
+typedef struct
+{
+    int settled, nan;
+    double past;            // mm past the target
+    TestRules rules;
+} Result;
+
+static Result RunMove(const MotionLimits *base, double dist, int mode, double dt, double dt_max)
+{
+    Result r = { 0 };
+    MotionLimits p = *base;
+    TestWindowFor(&p, dt_max);      // the windows have to cover the longest scan
+    TestVelocityWindowFor(&p, dt_max);
+    const MotionCommand cmd = { MOTION_COMMAND_POSITION, dist };
+    const double t_move = (dist / p.MaxVelocity) + (2.0 * p.MaxVelocity / fmin(p.MaxAcceleration, p.MaxDeceleration))
+                          + (4.0 * fmax(p.MaxAcceleration, p.MaxDeceleration) / p.Jerk);
+    MotionState st = { 0.0, 0.0, 0.0, 0.0 };
+    TestNewMove(&r.rules);
+    double t = 0.0;
+
+    for (long n = 0; t < ((3.0 * t_move) + 5.0); n++)
+    {
+        const double h = Period(mode, dt, n);
+        const MotionState s0 = st;
+        const TrajectoryStep step = GenerateTrajectory(&st, &p, &cmd, h);
+        st = step.State;
+        t += h;
+        TestCheckScan(&r.rules, &p, s0, &step, h);
+        if (!isfinite(st.Position) || !isfinite(st.Velocity) || !isfinite(st.Acceleration)) { r.nan = 1; break; }
+        r.past = fmax(r.past, st.Position - dist);
+        if (step.InPosition) { r.settled = 1; break; }
+    }
+    return r;
+}
+
+static void Jitter(const char *name, int mode, double dt_max)
+{
+    TestRate rate = { 0 };
+    TestRuleRates rules = { 0 };
+    TestRules total = { 0 };
+    TestSeed(300 + (uint64_t)mode);
+
+    for (int i = 0; i < 400; i++)
+    {
+        MotionLimits p;
+        TestRandomParameters(&p, 0.1, 2.0, 0.1, 1.0);       // ramps of 100 scans and more: granularity is not what is tested here
+        const double dist = TestLogUniform(1e-2, 20.0) * p.MaxVelocity;
+        const Result r = RunMove(&p, dist, mode, 1e-3, dt_max);
+        MotionLimits pw = p;
+        TestWindowFor(&pw, dt_max);
+        const int rules_ok = TestRulesJudge(&rules, &r.rules);
+        if (r.nan) rules.nan_runs++;
+        const double over = r.past - pw.InPositionWindow;
+        const int passed = rules_ok && !r.nan && r.settled && (over <= 0.0);
+        TestRateRun(&rate, passed, (over > 0.0) ? over : 0.0);
+        TestRulesAdd(&total, &r.rules);
+        if (!passed && TestRateShow(&rate))
+        {
+            printf("        %s move %d: v %.4g a %.4g d %.4g j %.4g, %.4g mm: rules %s, NaN %d, settled %d, past the target %.3g mm\n",
+                   name, i, p.MaxVelocity, p.MaxAcceleration, p.MaxDeceleration, p.Jerk, dist, rules_ok ? "ok" : "broken", r.nan, r.settled, r.past);
+        }
+    }
+    TestRateReport(name, "moves", "settled, not past the target", "mm", &rate, 1);
+    TestRuleRatesReport(name, "moves", &rules, &total);
+}
+
+int main(void)
+{
+    TestBegin("test_scan");
+    printf("the scan period: scaling, jitter and steps\n");
+
+    // scaling: every move that overshoots at 1 ms, again at 0.1 ms
+    {
+        TestRate rate = { 0 };
+        TestSeed(301);
+        int over_coarse = 0;
+        for (int i = 0; i < 800; i++)
+        {
+            MotionLimits p;
+            TestRandomParameters(&p, 0.01, 5.0, 0.005, 3.0);       // down to ramps of a few scans, where the overshoot lives
+            const double dist = TestLogUniform(1e-2, 30.0) * p.MaxVelocity;
+            const Result coarse = RunMove(&p, dist, DT_FIXED, 1e-3, 1e-3);
+            MotionLimits pw = p;
+            TestWindowFor(&pw, 1e-3);
+            if (coarse.past <= pw.InPositionWindow) continue;      // nothing to scale
+            over_coarse++;
+            const Result fine = RunMove(&p, dist, DT_FIXED, 1e-4, 1e-4);
+            const double ratio = fine.past / coarse.past;
+            const int passed = (ratio <= 0.5);
+            TestRateRun(&rate, passed, ratio);
+            if (!passed && TestRateShow(&rate))
+            {
+                printf("        move %d: v %.4g a %.4g d %.4g j %.4g, %.4g mm: past the target %.4g mm at 1 ms, %.4g mm at 0.1 ms\n",
+                       i, p.MaxVelocity, p.MaxAcceleration, p.MaxDeceleration, p.Jerk, dist, coarse.past, fine.past);
+            }
+        }
+        TEST_INFO("scaling: %d of 800 moves overshoot at 1 ms", over_coarse);
+        TestRateReport("scaling 1 ms -> 0.1 ms", "moves", "overshoot at least halved", "of the 1 ms overshoot", &rate, 1);
+    }
+
+    Jitter("jitter 0.5 .. 1.5 ms:", DT_JITTER_MILD, 1.5e-3);
+    Jitter("jitter 0.1 .. 3 ms:", DT_JITTER_HARSH, 3e-3);
+    Jitter("steps 1 -> 4 -> 0.25 -> 1 ms:", DT_STEPS, 4e-3);
+
+    return TestDone("test_scan");
+}

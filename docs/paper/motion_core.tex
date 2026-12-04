@@ -41,7 +41,7 @@ target for ever. We derive the reversal in closed form: the acceleration left at
 $A=\sqrt{a^2-2J|v|}$ and the return leg is exactly $\mathrm{BrakeDistance}(0,A)$. The fix needs no new
 function, only a corrected stop test and one extra pass of the search. It removes the swing in every
 test we have: from 19 of 2000 stress moves and 121 of 8640 deterministic abuse rounds to zero.
-We also report a proposed one-line rule that keeps $|a|\le\amax$ at reversals, a measured condition
+We also report why $\amax$ is exceeded at reversals on purpose, a measured condition
 that ties the jerk ramp to the scan period, and the questions that are still open.
 \end{abstract}
 
@@ -325,7 +325,7 @@ scans. The second edit removed the swing (Table~\ref{tab:results}). The result i
 earlier, separately written branch obtained with a dedicated rest-position function. That branch
 serves as an independent cross-check of the formulation.
 
-\section{MaxAcceleration at a reversal (proposed)}
+\section{MaxAcceleration at a reversal (tolerated)}
 
 A deceleration that is legal while the speed shrinks becomes an \emph{acceleration} the moment the
 velocity crosses zero. If it is larger than $\amax$, it violates the parameter until it is walked
@@ -347,17 +347,19 @@ bit-identical, every velocity command lands exactly. The price is time. Over all
 rises by 0.4--0.6\,\%; in the asymmetric example of Figure~\ref{fig:acc} ($\amax=200$, $\dmax=1000$)
 the move takes 0.835\,s instead of 0.67\,s.
 
-\textbf{Decision:} the parameters mean what PLCopen means, so this is a violation and the rule is
-wanted. \textbf{Status:} it was applied, then taken back out. Where the rule cannot be met at all
-(an axis running away from its target, already braking harder than $\amax$, too close to $v=0$ to
-bring that down in time), the search finds nothing and the fallback of the next section takes over.
-Its $+\jmax$ pushes the acceleration further up, the opposite of what the rule asks, and the axis
-went 568\,mm past its target where it had gone 0.039\,mm past before. \code{ctest} did not catch
-this; a separate experiment did. The rule goes in only together with the fallback fix below.
+\textbf{Decision: tolerated.} The parameters mean what PLCopen means, and still the excess at the
+crossing is accepted: the axis was allowed that acceleration one scan earlier, and the speed it gains
+after the turn is exactly the excess, so every way to avoid it gives up braking. The rule above
+also turned out to need a fallback change: where it cannot be met at all, the fallback's $+\jmax$
+sent an axis 568\,mm past its target instead of 0.039\,mm. A second alternative, braking a turning
+axis no harder than $\min(\amax,\dmax)$, removes the excess just as well (252 to 7 crossings above
+$5\amax$) but loses the braking outright: the example takes 1.321\,s and turns at 26.0\,mm, against
+0.670\,s and 9.6\,mm as it is. The core keeps the deceleration through the crossing and walks it back
+to $\amax$ at the jerk limit.
 
 \begin{figure}[H]
   \centering\includegraphics[width=0.86\linewidth]{acc_reversal.png}
-  \caption{A target behind a cruising axis. The current core crosses $v=0$ with $5\amax$; with the proposed rule it crosses with exactly $\amax$.}
+  \caption{A target behind a cruising axis. The core crosses $v=0$ with $5\amax$ (kept); the rejected rule crosses with exactly $\amax$.}
   \label{fig:acc}
 \end{figure}
 
@@ -371,14 +373,15 @@ turn and with it the overshoot, while $-\jmax$ would make the overshoot smallest
 of $f$). With a software limit \emph{behind} the axis, $+\jmax$ is right. A correct fallback has to
 know which constraint failed. After the fix, the fallback is reached in 95 scans of the dedicated
 run, so on its own the practical effect is small. The acceleration rule of the previous section
-makes it large: the rule can be impossible to meet, and $+\jmax$ then breaks it further.
+would have made it large: that rule can be impossible to meet, and $+\jmax$ then breaks it further.
 
 \textbf{Proposed fix} (measured on a copy, not applied): remember which test failed on pass~0, the
 one that tests the bottom of the interval. If it was a software limit, apply $+\jmax$; otherwise
-$-\jmax$. With the acceleration rule in, this takes the overshoot of the experiment above back from
-568 to 0.039\,mm, lowers the stress-test reversals above $5\amax$ from 13 to 7 and above $2\amax$ from
-28 to 21, and leaves every test result unchanged. Applying $-\jmax$ always is no alternative: an
-axis jogged into a limit then passes it by 265\,m.
+$-\jmax$. On the core as it is, every test result stays identical and the stress-test reversals
+above $5\amax$ go from 252 to 245. Applying $-\jmax$ always is no alternative: an axis jogged into a
+limit then passes it by 265\,m. One gap is unmeasured: the limit test runs after the target test,
+so when pass~0 fails on the target, a limit behind the axis is never asked. It belongs with the
+software-limit work.
 
 \begin{figure}[H]
   \centering\includegraphics[width=0.8\linewidth]{fallback.png}
@@ -448,7 +451,7 @@ change already passes the target.
 dedicated run, axis running away: swinging (of 2000) & 495 & 495    & \textbf{0} \\
 \quad scans reaching the fallback while running away & -- & 4.1 M & 95 \\
 \code{test\_moves}, ordinary axes: unsettled / overshoot & 1 / 2 (3.15\,mm) & 0 / 1 & \textbf{0 / 0} \\
-\code{test\_stress}: reversals above $5\amax$      & 1002   & 911    & 252 (13 with the proposed rule) \\
+\code{test\_stress}: reversals above $5\amax$      & 1002   & 911    & 252 (13 with the rejected rule) \\
 jerk / acceleration violations, NaN                & 0      & 0      & 0 \\
 \bottomrule
 \end{tabular}}
@@ -483,8 +486,7 @@ fast, 10-scan jerk ramp          & 1726 & 2  & 0 & 104 & 76 (1.99\,mm) \\
   axis chatters at the wall. The negative software limit is also still a two-sided test inside the
   search.
   \item \textbf{The fallback}, as discussed above.
-  \item \textbf{MaxAcceleration at reversals}: the rule is decided and measured, and waits for the
-        fallback fix it depends on.
+
   \item \textbf{Non-zero target velocity}, \textbf{rotary axes} and \textbf{hardware} (scan jitter,
   drives that cannot follow the jerk command) are out of scope so far.
 \end{itemize}

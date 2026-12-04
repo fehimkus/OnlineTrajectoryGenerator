@@ -1,0 +1,23 @@
+3 3 0 review cases | x param
+400 400 0 slow axes, 1 ms: moves | mm
+400 400 0 slow axes, 1 ms: jerk | x param
+400 400 0 slow axes, 1 ms: acceleration | x param
+400 400 0 slow axes, 1 ms: velocity | x param
+600 600 0 ordinary axes, 1 ms: moves | mm
+600 600 0 ordinary axes, 1 ms: jerk | x param
+600 600 0 ordinary axes, 1 ms: acceleration | x param
+600 600 0 ordinary axes, 1 ms: velocity | x param
+150 150 0 ordinary axes, 0.1 ms: moves | mm
+150 150 0 ordinary axes, 0.1 ms: jerk | x param
+150 150 0 ordinary axes, 0.1 ms: acceleration | x param
+150 150 0 ordinary axes, 0.1 ms: velocity | x param
+623 800 0.18756148188344923 everything, ramps to 5 ms, 1 ms: moves | mm
+800 800 0 everything, ramps to 5 ms, 1 ms: jerk | x param
+800 800 0 everything, ramps to 5 ms, 1 ms: acceleration | x param
+800 800 0 everything, ramps to 5 ms, 1 ms: velocity | x param
+300 300 0 mirror | mm, mm/s or mm/s^2
+600 600 0 velocity commands | mm/s
+600 600 0 velocity commands: jerk | x param
+600 600 0 velocity commands: acceleration | x param
+600 600 0 velocity commands: velocity | x param
+18 18 0 unusable parameters or scan period | mm

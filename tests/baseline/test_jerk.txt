@@ -1,0 +1,26 @@
+150 150 0 plain, Jerk up | mm past target or limit
+146 150 0.55347304662913077 plain, Jerk down | mm past target or limit
+300 300 0 plain: jerk | x param
+300 300 0 plain: acceleration | x param
+296 300 0.0013755174191127928 plain: velocity | x param
+149 150 0 limits, Jerk up | mm past target or limit
+145 150 0.24767417788351348 limits, Jerk down | mm past target or limit
+300 300 0 limits: jerk | x param
+300 300 0 limits: acceleration | x param
+297 300 0.011258369679234326 limits: velocity | x param
+149 150 0 limits+commands, Jerk up | mm past target or limit
+144 150 1.1232026477532917 limits+commands, Jerk down | mm past target or limit
+300 300 0 limits+commands: jerk | x param
+300 300 0 limits+commands: acceleration | x param
+297 300 0.00091239139415733028 limits+commands: velocity | x param
+150 150 0 jog, Jerk up | mm past target or limit
+149 150 3.993356515129562e-05 jog, Jerk down | mm past target or limit
+300 300 0 jog: jerk | x param
+300 300 0 jog: acceleration | x param
+300 300 0 jog: velocity | x param
+150 150 0 moving limits, Jerk up | mm past target or limit
+143 150 6.8038736284168273 moving limits, Jerk down | mm past target or limit
+300 300 0 moving limits: jerk | x param
+300 300 0 moving limits: acceleration | x param
+299 300 4.113337549926932e-05 moving limits: velocity | x param
+1475 1500 6.8038736284168273 every move | mm past target or limit

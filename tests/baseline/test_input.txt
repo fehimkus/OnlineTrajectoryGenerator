@@ -1,0 +1,16 @@
+0 14 inf position target NaN | x allowed
+0 14 inf position target +inf | x allowed
+0 14 inf position target -inf | x allowed
+0 14 inf velocity target NaN | x allowed
+0 14 inf velocity target +inf | x allowed
+0 14 inf velocity target -inf | x allowed
+0 14 inf command type 7, target 250 | x allowed
+0 14 inf command type -1, target 50 | x allowed
+0 14 0 scan period NaN | x allowed
+0 14 0 scan period +inf | x allowed
+0 14 inf positive limit NaN | x allowed
+0 14 inf negative limit NaN | x allowed
+20 36 inf state position NaN / inf | x allowed
+0 36 0 state velocity NaN / inf | x allowed
+0 36 0 state acceleration NaN / inf | x allowed
+36 36 0 state jerk applicable NaN / inf | mm off the reference
