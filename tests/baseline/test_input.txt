@@ -1,16 +1,25 @@
-0 14 inf position target NaN | x allowed
-0 14 inf position target +inf | x allowed
-0 14 inf position target -inf | x allowed
-0 14 inf velocity target NaN | x allowed
-0 14 inf velocity target +inf | x allowed
-0 14 inf velocity target -inf | x allowed
-0 14 inf command type 7, target 250 | x allowed
-0 14 inf command type -1, target 50 | x allowed
-0 14 0 scan period NaN | x allowed
-0 14 0 scan period +inf | x allowed
-0 14 inf positive limit NaN | x allowed
-0 14 inf negative limit NaN | x allowed
-20 36 inf state position NaN / inf | x allowed
-0 36 0 state velocity NaN / inf | x allowed
-0 36 0 state acceleration NaN / inf | x allowed
+14 14 0 position target NaN | x allowed
+14 14 0 position target +inf | x allowed
+14 14 0 position target -inf | x allowed
+14 14 0 velocity target NaN | x allowed
+14 14 0 velocity target +inf | x allowed
+14 14 0 velocity target -inf | x allowed
+14 14 0 command type 7, target 250 | x allowed
+14 14 0 command type -1, target 50 | x allowed
+14 14 0 scan period NaN | x allowed
+14 14 0 scan period +inf | x allowed
+14 14 0 positive limit NaN | x allowed
+14 14 0 negative limit NaN | x allowed
+36 36 0 state position NaN / inf | x allowed
+36 36 0 state velocity NaN / inf | x allowed
+36 36 0 state acceleration NaN / inf | x allowed
 36 36 0 state jerk applicable NaN / inf | mm off the reference
+24 24 0 feed hold (MaxVelocity 0) | mm
+24 24 0 feed hold: jerk | x param
+24 24 0 feed hold: acceleration | x param
+24 24 0 feed hold: velocity | x param
+156 156 0 broken limits mid-move | mm
+156 156 0 broken limits mid-move: jerk | x param
+156 156 0 broken limits mid-move: acceleration | x param
+156 156 0 broken limits mid-move: velocity | x param
+16 16 0 plain moves report nothing | bits

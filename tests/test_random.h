@@ -4,7 +4,8 @@
 // first, slower and slower after, so every phase of a move meets both. time is scans, never the
 // wall clock. every change draws again from the move's base values, never compounded:
 //   up      one parameter, x1 .. x100
-//   down    one parameter, x0.01 .. x1
+//   down    one parameter, x0.01 .. x1; MaxVelocity alone is 0 instead at ~10 % of its changes (a feed
+//           hold), released back to the base when the clock runs out
 //   all     all four, each x0.01 .. x100
 // for MaxVelocity, MaxAcceleration, MaxDeceleration and Jerk each, and all four together. every
 // scenario runs five ways: a plain position move; with software limits, the target sometimes
@@ -56,6 +57,10 @@ static void Change(MotionLimits *p, const MotionLimits *base, int param, int kin
     for (int f = 0; f < 4; f++)
     {
         if ((param == P_ALL) || (param == f)) *slot[f] = from[f] * Draw(kind);
+    }
+    if ((param == P_VEL) && (kind == K_DOWN) && (TestUniform() < 0.1))
+    {
+        p->MaxVelocity = 0.0;       // a feed hold, override 0 %. drawn in this scenario alone, the others keep their sequence
     }
     TestWindowFor(p, dt);
     TestVelocityWindowFor(p, dt);
@@ -211,6 +216,18 @@ static void RunMove(Score *sc, int param, int kind, int variant, int index)
             fib_a = fib_b;
             fib_b = step_len + fib_b;
             next = n + step_len;
+        }
+
+        if ((n == (last_change + 1)) && (p.MaxVelocity == 0.0))        // the clock has run out on a feed hold: released, or it never settles
+        {
+            p.MaxVelocity = base.MaxVelocity;
+            if (velmode)
+            {
+                v_free = fmax(v_free, v_over - v_forced - p.InVelocityWindow);
+                if (v_over > v_seen) { v_seen = v_over; v_seen_forced = v_forced; }
+                VelocitySegment(&st, &p, &cmd, &v_cmd, &v_way, &v_forced, &v_over);
+            }
+            Forced(&st, &p, goal, limits_on, &allowed_over, &allowed_breach);
         }
 
         const MotionState s0 = st;

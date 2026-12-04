@@ -228,12 +228,13 @@ static void TestCheckScan(TestRules *r, const MotionLimits *p, MotionState s0, c
         if (ej > r->worst_jerk) r->worst_jerk = ej;
     }
 
-    const double v_ratio = fabs(s1.Velocity) / p->MaxVelocity;
+    const double v_max = (p->MaxVelocity > 0.0) ? p->MaxVelocity : p->InVelocityWindow;     // a feed hold (0) is judged on the core's own resolution
+    const double v_ratio = fabs(s1.Velocity) / v_max;
     if (v_ratio > r->worst_vel) r->worst_vel = v_ratio;
 
     const double settle0 = TestSettlingVelocity(s0, jerk_app);       // nulled on the jerk the scan was solved with
     const double settle1 = TestSettlingVelocity(s1, jerk_app);
-    const double ev = (settle1 / p->MaxVelocity) - 1.0;
+    const double ev = (settle1 / v_max) - 1.0;
     if ((ev > 1e-6) && (settle1 > (settle0 * (1.0 + 1e-9))))
     {
         const double ramp_scans = fmin(p->MaxAcceleration, p->MaxDeceleration) / (jerk_app * dt);      // a raised jerk makes the ramp shorter too

@@ -1,5 +1,8 @@
 # OnlineTrajectoryGenerator
 
+[![mutation](https://github.com/fehimkus/OnlineTrajectoryGenerator/actions/workflows/mutation.yml/badge.svg)](https://github.com/fehimkus/OnlineTrajectoryGenerator/actions/workflows/mutation.yml)
+[![compile matrix](https://github.com/fehimkus/OnlineTrajectoryGenerator/actions/workflows/matrix.yml/badge.svg)](https://github.com/fehimkus/OnlineTrajectoryGenerator/actions/workflows/matrix.yml)
+
 **A jerk-limited motion core that re-decides the whole trajectory every scan.**
 
 There is no stored profile. Nothing is planned up front, nothing is cached, nothing survives
@@ -51,7 +54,11 @@ moves one axis under dynamic constraints:
 It is the engine, not the controller. The motion layer on top owns the state machine,
 `Done` / `Busy` / `CommandAborted`, buffering, blending and `MC_Stop` priority. Blending needs
 nothing extra from the core: hand it a fresh target on any scan — that is what it is built for.
-A feed override is simply a scaled `MaxVelocity` passed in.
+A feed override is simply a scaled `MaxVelocity` passed in; at 0 % (`MaxVelocity` = 0) the axis
+brakes jerk-limited and stands. Input the core cannot use is never taken: it brakes to a stop on the
+last valid parameters and reports which input in `Error` / `ErrorId`, PLCopen style; `Warnings`
+flags a fallback, a forced overshoot, a software-limit breach, a clamped target or velocity and a
+raised jerk.
 
 ## What has been verified
 

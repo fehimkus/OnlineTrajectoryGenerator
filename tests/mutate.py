@@ -4,6 +4,8 @@
 # against it and runs test_all. caught: test_all reports a regression or a new failure (exit 2);
 # survived: it does not, and the tests have a blind spot there. the copy lives in build-mutate,
 # the source tree is never touched. ~40 s per mutation; `mutate.py 3 7` runs only those.
+# exits 1 when a mutation survives, is stale (its code is not there any more) or does not build:
+# all three mean the check no longer checks what it says. runs in CI (.github/workflows), not by hand
 # dropped: '>=' in the fallback's first branch - since a jog with limits is a move to the limit,
 # both branches pick the same jerk at that tie, so it no longer changes anything (it survived)
 import os, shutil, subprocess, sys
@@ -54,12 +56,13 @@ def run(cmd, cwd):
 def main():
     only = [int(a) for a in sys.argv[1:]]
     src = open(os.path.join(ROOT, "src", "TrajectoryGenerator.c")).read()
-    caught = survived = 0
+    caught = survived = broken = 0
     for k, (name, old, new) in enumerate(MUTATIONS):
         if only and k not in only:
             continue
         if src.count(old) < 1:
             print(f"  [{k:2}] STALE    {name}: the code it mutates is not there any more")
+            broken += 1
             continue
         tree = os.path.join(WORK, f"m{k}")
         shutil.rmtree(tree, ignore_errors=True)
@@ -73,6 +76,7 @@ def main():
             b = run(["cmake", "--build", "build", "-j", "--target", "test_all"], tree)
         if b.returncode != 0:
             print(f"  [{k:2}] NO BUILD {name}")
+            broken += 1
             continue
         r = run([os.path.join(tree, "build", "tests", "test_all")], tree)
         summary = [l for l in r.stdout.splitlines() if "REGRESSION" in l]
@@ -83,8 +87,8 @@ def main():
             survived += 1
             print(f"  [{k:2}] SURVIVED {name}")
         sys.stdout.flush()
-    print(f"  {caught} caught, {survived} survived")
-    return 1 if survived else 0
+    print(f"  {caught} caught, {survived} survived, {broken} stale or not building")
+    return 1 if (survived or broken) else 0
 
 
 if __name__ == "__main__":

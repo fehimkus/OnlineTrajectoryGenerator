@@ -483,13 +483,16 @@ static double ApplicableJerk(const ScanFrame *f, double jerk, double jerk_cap, d
 // that frame. jerk is the parameter, jerk_app is J_applicable, and every brake after this scan is
 // planned on it. the larger jerk may take the acceleration towards braking, and bring a brake back
 // to zero - never build an acceleration that speeds the axis up: that would need it again next scan,
-// and the lowered jerk would never take over
-static TrajectoryStep ScanStep(const ScanFrame *f, double vel_bound, double jerk, double jerk_app)
+// and the lowered jerk would never take over. the two windows only decide what is reported as a fallback
+static TrajectoryStep ScanStep(const ScanFrame *f, double vel_bound, double jerk, double jerk_app, double vel_window, double pos_window)
 {
     TrajectoryStep step;
     step.BrakeDistance = 0.0;
     step.InPosition = 0;
     step.InVelocity = 0;
+    step.Error = 0;
+    step.ErrorId = MOTION_ERROR_NONE;
+    step.Warnings = 0u;
 
     const double dt = f->dt;
     const double vel_dir = f->vel_dir;
@@ -595,6 +598,23 @@ static TrajectoryStep ScanStep(const ScanFrame *f, double vel_bound, double jerk
     acc_next = dmax(acc_dir - (jerk_down * dt), dmin(acc_dir + (jerk_up * dt), acc_next));     // a state handed in past the limit is walked back at the jerk limit, never jumped
     jerk_cmd = (acc_next - acc_dir) / dt;        // what really gets integrated, so the polynomials stay exact where the clamp bites
 
+    // an axis riding a bound at full jerk - a release ramp onto MaxVelocity, the hardest stop onto the
+    // target - ends every scan on it to rounding and falls back, where the jerk picked is the right one
+    // anyway. that tie is not reported: only a jerk that misses a bound by more than its window.
+    // reporting only, the jerk is the same either way
+    if (!feasible)
+    {
+        ScanFrame relaxed = *f;
+        relaxed.diff_pos = (f->diff_pos >= 0.0) ? (f->diff_pos + pos_window) : f->diff_pos;
+        relaxed.neg_limit = f->neg_limit - pos_window;
+        relaxed.pos_limit = f->pos_limit + pos_window;
+
+        if (!JerkHolds(&relaxed, jerk_cmd, jerk_app, (vel_bound + vel_window)))
+        {
+            step.Warnings = MOTION_WARNING_FALLBACK;
+        }
+    }
+
     const double vel_next = vel_dir + (acc_dir * dt) + (0.5 * jerk_cmd * dt * dt);
 
     step.State.Position = f->cur_pos + (f->dir * ((vel_dir * dt) + (0.5 * acc_dir * dt * dt) + ((1.0 / 6.0) * jerk_cmd * dt * dt * dt)));
@@ -606,19 +626,85 @@ static TrajectoryStep ScanStep(const ScanFrame *f, double vel_bound, double jerk
     return step;
 }
 
-// the caller's limits are used exactly as handed in, only checked: each one finite and above zero
-static int LimitsUsable(const MotionLimits *limits)
+// the four motion parameters, first broken one. MaxVelocity 0 is a feed hold, the others must be above zero
+static MotionErrorId MotionParametersError(const MotionLimits *limits)
 {
-    return (isfinite(limits->MaxVelocity) && (limits->MaxVelocity > 0.0)
-            && isfinite(limits->MaxAcceleration) && (limits->MaxAcceleration > 0.0)
-            && isfinite(limits->MaxDeceleration) && (limits->MaxDeceleration > 0.0)
-            && isfinite(limits->Jerk) && (limits->Jerk > 0.0));
+    if (!(isfinite(limits->MaxVelocity) && (limits->MaxVelocity >= 0.0)))
+    {
+        return MOTION_ERROR_MAX_VELOCITY;
+    }
+    if (!(isfinite(limits->MaxAcceleration) && (limits->MaxAcceleration > 0.0)))
+    {
+        return MOTION_ERROR_MAX_ACCELERATION;
+    }
+    if (!(isfinite(limits->MaxDeceleration) && (limits->MaxDeceleration > 0.0)))
+    {
+        return MOTION_ERROR_MAX_DECELERATION;
+    }
+    if (!(isfinite(limits->Jerk) && (limits->Jerk > 0.0)))
+    {
+        return MOTION_ERROR_JERK;
+    }
+    return MOTION_ERROR_NONE;
 }
 
-TrajectoryStep GenerateTrajectory(const MotionState *MOTION_RESTRICT state,
-                                  const MotionLimits *MOTION_RESTRICT limits,
-                                  const MotionCommand *MOTION_RESTRICT command,
-                                  double deltaTime)
+// the whole set, first broken field. the caller's limits are used exactly as handed in, only checked.
+// a NaN software limit has to be caught here: PositiveLimit > NegativeLimit reads it as limits off
+static MotionErrorId LimitsError(const MotionLimits *limits)
+{
+    const MotionErrorId motion_error = MotionParametersError(limits);
+
+    if (motion_error != MOTION_ERROR_NONE)
+    {
+        return motion_error;
+    }
+    if (!(isfinite(limits->NegativeLimit) && isfinite(limits->PositiveLimit)))
+    {
+        return MOTION_ERROR_SOFTWARE_LIMIT;
+    }
+    if (!(isfinite(limits->InPositionWindow) && (limits->InPositionWindow > 0.0)
+          && isfinite(limits->InVelocityWindow) && (limits->InVelocityWindow > 0.0)))
+    {
+        return MOTION_ERROR_WINDOW;
+    }
+    return MOTION_ERROR_NONE;
+}
+
+// the limits a stop runs on when the set handed in is broken: the whole previous set, nothing of the
+// broken one. with none yet, what a stop needs - the four motion parameters - if those came in
+// valid, software limits off, default windows. 0 when there is nothing to brake on
+static int StopLimits(const MotionState *state, const MotionLimits *limits, MotionLimits *stop_limits)
+{
+    if (LimitsError(&state->LastValidLimits) == MOTION_ERROR_NONE)
+    {
+        *stop_limits = state->LastValidLimits;
+        return 1;
+    }
+    if (MotionParametersError(limits) == MOTION_ERROR_NONE)
+    {
+        MotionLimits defaults;
+        MotionLimitsInit(&defaults);
+        *stop_limits = *limits;
+        stop_limits->NegativeLimit = 0.0;
+        stop_limits->PositiveLimit = 0.0;
+        stop_limits->InPositionWindow = defaults.InPositionWindow;
+        stop_limits->InVelocityWindow = defaults.InVelocityWindow;
+        return 1;
+    }
+    return 0;
+}
+
+// a JerkApplicable the core can use: 0 or above, finite. 0 and anything not above Jerk mean the parameter
+static int JerkApplicableUsable(double jerk_applicable)
+{
+    return (isfinite(jerk_applicable) && (jerk_applicable >= 0.0));
+}
+
+// one scan on input already checked: usable limits, a usable command, a finite state, deltaTime >= 0
+static TrajectoryStep Scan(const MotionState *MOTION_RESTRICT state,
+                           const MotionLimits *MOTION_RESTRICT limits,
+                           const MotionCommand *MOTION_RESTRICT command,
+                           double deltaTime)
 {
     TrajectoryStep step;
     step.State = *state;        // nothing moves unless the scan below says so
@@ -626,11 +712,11 @@ TrajectoryStep GenerateTrajectory(const MotionState *MOTION_RESTRICT state,
     step.BrakeDistance = 0.0;
     step.InPosition = 0;
     step.InVelocity = 0;
+    step.Error = 0;
+    step.ErrorId = MOTION_ERROR_NONE;
+    step.Warnings = 0u;
 
-    if (!LimitsUsable(limits))
-    {
-        return step;        // unusable limits, the axis cannot be commanded at all
-    }
+    unsigned int warnings = 0u;     // what this scan reports besides the fallback, which ScanStep sets
 
     const double max_acc = limits->MaxAcceleration;
     const double max_dec = limits->MaxDeceleration;
@@ -667,6 +753,11 @@ TrajectoryStep GenerateTrajectory(const MotionState *MOTION_RESTRICT state,
     else
     {
         vel_cmd = dmax(-limits->MaxVelocity, dmin(limits->MaxVelocity, command->Target));      // a command above the axis limit is not honoured
+
+        if (vel_cmd != command->Target)
+        {
+            warnings |= MOTION_WARNING_VELOCITY_CLAMPED;
+        }
 
         // solved in the direction the velocity has to move in, so "do not pass the command" stays the
         // same one sided test the position mode uses against max_vel. without software limits there
@@ -719,6 +810,40 @@ TrajectoryStep GenerateTrajectory(const MotionState *MOTION_RESTRICT state,
     step.State.JerkApplicable = jerk;
     step.BrakeDistance = brake_distance;        // of the state this scan was entered with
 
+    // what the entry state already carries, judged on its hardest stop: J_applicable and max_dec
+    {
+        const double way = frame.brake_down ? dir : (-dir);       // the way the axis moves, world coordinates
+
+        if (jerk > limits->Jerk)
+        {
+            warnings |= MOTION_WARNING_JERK_RAISED;
+        }
+        if (target != command->Target)      // only a position command moves its target
+        {
+            warnings |= MOTION_WARNING_TARGET_CLAMPED;
+        }
+        else if ((command->Type == MOTION_COMMAND_POSITION) && frame.brake_down
+                 && (brake_distance > (diff_pos + limits->InPositionWindow)))      // running towards the target and cannot stop on it
+        {
+            warnings |= MOTION_WARNING_FORCED_OVERSHOOT;
+        }
+        if (limits_on)
+        {
+            const double stop_pos = state->Position + (way * brake_distance);       // where the hardest stop ends
+
+            if (frame.breach_now > limits->InPositionWindow)
+            {
+                warnings |= MOTION_WARNING_OUTSIDE_LIMIT;
+            }
+            if ((stop_pos > (limits->PositiveLimit + limits->InPositionWindow))
+                || (stop_pos < (limits->NegativeLimit - limits->InPositionWindow)))
+            {
+                warnings |= MOTION_WARNING_LIMIT_AHEAD;
+            }
+        }
+    }
+    step.Warnings = warnings;
+
     if (command->Type == MOTION_COMMAND_POSITION)
     {
         // in position: close enough, slow enough to stop inside the window as well, and with an
@@ -758,8 +883,95 @@ TrajectoryStep GenerateTrajectory(const MotionState *MOTION_RESTRICT state,
         }
     }
 
-    step = ScanStep(&frame, vel_bound, limits->Jerk, jerk);
+    step = ScanStep(&frame, vel_bound, limits->Jerk, jerk, limits->InVelocityWindow, limits->InPositionWindow);
     step.BrakeDistance = brake_distance;
+    step.Warnings |= warnings;
+
+    return step;
+}
+
+// the stop a broken input gets: a velocity command of 0, on limits that are known good
+static const MotionCommand STOP_COMMAND = { MOTION_COMMAND_VELOCITY, 0.0 };
+
+TrajectoryStep GenerateTrajectory(const MotionState *MOTION_RESTRICT state,
+                                  const MotionLimits *MOTION_RESTRICT limits,
+                                  const MotionCommand *MOTION_RESTRICT command,
+                                  double deltaTime)
+{
+    const MotionErrorId limits_error = LimitsError(limits);
+    MotionErrorId error = MOTION_ERROR_NONE;        // the first input that cannot be used
+    MotionLimits run_limits = *limits;      // the set this scan runs on
+    MotionState run_state = *state;         // the state it runs from: JerkApplicable may be replaced
+    const MotionCommand *run_command = command;
+    int frozen = 0;
+
+    if (!(isfinite(state->Position) && isfinite(state->Velocity) && isfinite(state->Acceleration)))
+    {
+        error = MOTION_ERROR_STATE;     // nothing to integrate from
+        frozen = 1;
+    }
+    else if (!(isfinite(deltaTime) && (deltaTime >= 0.0)))
+    {
+        error = MOTION_ERROR_DELTA_TIME;        // no time to integrate over
+        frozen = 1;
+    }
+    else if (!JerkApplicableUsable(state->JerkApplicable))
+    {
+        // the previous one, like any other broken input: the jerk the last good scan was solved with
+        error = MOTION_ERROR_JERK_APPLICABLE;
+        run_command = &STOP_COMMAND;
+        run_state.JerkApplicable = JerkApplicableUsable(state->LastValidJerkApplicable) ? state->LastValidJerkApplicable : 0.0;
+
+        if ((limits_error != MOTION_ERROR_NONE) && !StopLimits(state, limits, &run_limits))
+        {
+            frozen = 1;     // nothing known to brake on
+        }
+    }
+    else if (limits_error != MOTION_ERROR_NONE)
+    {
+        error = limits_error;
+        run_command = &STOP_COMMAND;
+
+        if (!StopLimits(state, limits, &run_limits))
+        {
+            frozen = 1;     // nothing known to brake on
+        }
+    }
+    else if (limits->MaxVelocity == 0.0)
+    {
+        run_command = &STOP_COMMAND;        // a feed hold: brake and stand, parked at velocity 0. no error
+    }
+    else if ((command->Type != MOTION_COMMAND_POSITION) && (command->Type != MOTION_COMMAND_VELOCITY))
+    {
+        error = MOTION_ERROR_COMMAND_TYPE;
+        run_command = &STOP_COMMAND;
+    }
+    else if (!isfinite(command->Target))
+    {
+        error = MOTION_ERROR_COMMAND_TARGET;
+        run_command = &STOP_COMMAND;
+    }
+
+    TrajectoryStep step;
+
+    if (frozen)
+    {
+        step.State = *state;
+        step.Jerk = 0.0;
+        step.BrakeDistance = 0.0;
+        step.InPosition = 0;
+        step.InVelocity = 0;
+        step.Warnings = MOTION_WARNING_FROZEN;
+    }
+    else
+    {
+        step = Scan(&run_state, &run_limits, run_command, deltaTime);
+    }
+
+    step.State.LastValidLimits = (limits_error == MOTION_ERROR_NONE) ? *limits : state->LastValidLimits;
+    step.State.LastValidJerkApplicable = frozen ? state->LastValidJerkApplicable : step.State.JerkApplicable;      // what this scan was solved with is the next one's previous value
+    step.Error = (error != MOTION_ERROR_NONE);
+    step.ErrorId = error;
 
     return step;
 }

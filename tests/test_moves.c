@@ -191,7 +191,8 @@ int main(void)
         TEST_INFO("velocity commands: %ld scans crossed zero velocity (known: the acceleration limit switches there)", total.zero_crossings);
     }
 
-    // unusable motion parameters or scan period: nothing moves and nothing turns into NaN
+    // unusable motion parameters or scan period on a fresh state, no valid set known yet: nothing moves
+    // and nothing turns into NaN (MaxVelocity 0 is a feed hold, not unusable: standing, it stays put)
     {
         const double bad[4] = { 0.0, -1.0, NAN, INFINITY };
         TestRate rate = { 0 };

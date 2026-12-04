@@ -23,4 +23,9 @@
 300 300 0 moving limits: jerk | x param
 300 300 0 moving limits: acceleration | x param
 299 300 4.113337549926932e-05 moving limits: velocity | x param
-1475 1500 6.8038736284168273 every move | mm past target or limit
+150 150 0 velocity, Jerk up | mm/s past the command
+150 150 0 velocity, Jerk down | mm/s past the command
+300 300 0 velocity: jerk | x param
+300 300 0 velocity: acceleration | x param
+300 300 0 velocity: velocity | x param
+1775 1800 6.8038736284168273 every move | mm past target or limit

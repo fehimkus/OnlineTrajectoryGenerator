@@ -19,9 +19,11 @@ It owns nothing. There is no axis object, nothing is kept between calls, nothing
 caller holds the axis and calls this every cycle.
 
 **Out of scope, deliberately** — these belong to the motion layer written on top: the state machine,
-`Done` / `Busy` / `Active` / `CommandAborted` / `Error`, buffer modes, blending, `MC_Stop` priority.
-Blending needs nothing extra from the core: handing in a fresh command on any scan is what it is built
-for. A feed override is just a scaled `MaxVelocity` handed in.
+`Done` / `Busy` / `Active` / `CommandAborted`, the `Error` *state* (ErrorStop, latching, reset),
+buffer modes, blending, `MC_Stop` priority. The core only *reports* (`Error` / `ErrorId` /
+`Warnings`, see "Broken input and status"). Blending needs nothing extra from the core: handing in a
+fresh command on any scan is what it is built for. A feed override is just a scaled `MaxVelocity`
+handed in; 0 % is `MaxVelocity = 0`, a feed hold.
 
 **This repo is the core only.** The motion layer / wrapper is written in another repo. Do not add
 one here, and do not propose core changes whose only purpose is to serve it.
@@ -37,12 +39,17 @@ responsibility, not the core's.
 ## Interface
 
 ```c
-typedef struct { double Position, Velocity, Acceleration, JerkApplicable; } MotionState;
 typedef struct { double MaxVelocity, MaxAcceleration, MaxDeceleration, Jerk,
                         NegativeLimit, PositiveLimit, InPositionWindow, InVelocityWindow; } MotionLimits;
+typedef struct { double Position, Velocity, Acceleration, JerkApplicable;
+                 MotionLimits LastValidLimits; double LastValidJerkApplicable; } MotionState;
 typedef enum   { MOTION_COMMAND_POSITION, MOTION_COMMAND_VELOCITY } MotionCommandKind;
 typedef struct { MotionCommandKind Type; double Target; } MotionCommand;     // mm, or mm/s
-typedef struct { MotionState State; double Jerk, BrakeDistance; int InPosition, InVelocity; } TrajectoryStep;
+typedef enum   { MOTION_ERROR_NONE, MOTION_ERROR_STATE, MOTION_ERROR_DELTA_TIME, ... } MotionErrorId;
+#define MOTION_WARNING_FROZEN / _FALLBACK / _FORCED_OVERSHOOT / _OUTSIDE_LIMIT / _LIMIT_AHEAD /
+        _TARGET_CLAMPED / _VELOCITY_CLAMPED / _JERK_RAISED                     // bits
+typedef struct { MotionState State; double Jerk, BrakeDistance; int InPosition, InVelocity;
+                 int Error; MotionErrorId ErrorId; unsigned int Warnings; } TrajectoryStep;
 
 void   MotionLimitsInit(MotionLimits *limits);      // C structs carry no defaults; restores the two windows
 double BrakeDistance(double cur_vel, double cur_acc, double max_dec, double jerk);
@@ -57,8 +64,12 @@ value initialise the structs (`MotionState s{};`) — the defaults the C++ versi
 
 `MotionState.JerkApplicable` is written by the core and handed back by the caller with the rest of
 the state (`st = step.State` does it). It is the jerk bound the last scan was solved with; 0, or
-anything not above the `Jerk` parameter, or non-finite, means the parameter. The core still keeps
+anything not above the `Jerk` parameter, means the parameter; NaN, inf or negative is a broken input
+(see "Broken input and status"). The core still keeps
 nothing: this is state, like the velocity (decided, user — see "J_applicable").
+`MotionState.LastValidLimits` and `LastValidJerkApplicable` are the same kind of state: the last
+limit set that was valid as a whole and the JerkApplicable the last scan was solved with, written by
+the core and handed back; zeroed means none known yet.
 
 The command kind is a named enum rather than a bare `double` so the **unit of `Target` is written at
 the call site**. Both kinds run through one function split by a single `if`; everything after the
@@ -70,8 +81,8 @@ which. (A rename to `MotionConstraints` was proposed for that reason and is stil
 
 ## How a scan works
 
-1. **Check the limits** (`LimitsUsable`): velocity, acceleration, deceleration and jerk each finite
-   and above zero, otherwise nothing moves. They are used **exactly as handed in** — never reordered,
+1. **Check the input** (`GenerateTrajectory`, then the body runs in `Scan`): see "Broken input and
+   status". The limits are used **exactly as handed in** — never reordered,
    raised or written back. Comparing them with each other is a unit error (mm/s against mm/s²); an
    earlier `OrderLimits` did that and silently raised the acceleration of any axis whose ramp lasted
    over a second (5x, jerk 33x measured). Nothing degenerates with unordered limits.
@@ -97,6 +108,48 @@ which. (A rename to `MotionConstraints` was proposed for that reason and is stil
    scan times `deltaTime` (the parameter, or J_applicable on the braking side) of where it was, so a
    state handed in past a limit is walked back rather than jumped. Then integrate
    `x/v/a` with the full polynomials using the jerk actually applied.
+
+### Broken input and status
+
+Input the core cannot use is **never taken** (decided, user). Checked in this order, `ErrorId` names
+the first that fails:
+- **state** (position, velocity or acceleration not finite) and **`deltaTime`** (NaN, inf, negative):
+  nothing can be integrated, the state comes back as handed in, `MOTION_WARNING_FROZEN`.
+  `deltaTime == 0` is no error: nothing moves, the brake distance is still handed out.
+- **`State.JerkApplicable`** (NaN, inf, negative; 0 is the parameter): like any other parameter
+  (decided, user) — the stop, on `State.LastValidJerkApplicable` (none known: the parameter). It
+  used to read silently as the parameter.
+- **limits**: `MaxVelocity` finite and `>= 0`; the other three finite and `> 0`; both software
+  limits finite (a NaN one used to read as "limits off" through `Positive > Negative`); both windows
+  finite and `> 0`. A broken set brakes the axis to a stop — a velocity command of 0 — on
+  `State.LastValidLimits`, **the whole previous set**, nothing of the broken one (decided, user).
+  None known yet: on the four motion parameters handed in if those are valid, software limits off,
+  default windows; otherwise frozen. `LastValidLimits` is not updated by a broken set.
+- **command** (`Type` unknown, `Target` not finite): the same stop on the limits handed in.
+- **`MaxVelocity == 0` is a feed hold, not an error**: the scan runs as a velocity command of 0. It
+  was rejected once, and the position froze in one scan with `v` still on (100 mm/s → 1e5 mm/s²,
+  measured). Run as a position command with bound 0 it never parked (±1e-6 mm/s for ever, measured):
+  the at-velocity park is what lands it.
+- **No latch** (decided, user): valid input on the next scan is followed again. Holding the axis in
+  an error stop until a reset is the motion layer's job.
+
+`Warnings` (bits, several at once), judged on the entry state's hardest stop (J_applicable, max_dec)
+with `InPositionWindow` as tolerance: `FALLBACK`, `FORCED_OVERSHOOT` (running towards the target and
+the hardest stop ends past it; not set when the target was clamped — that is `LIMIT_AHEAD`),
+`OUTSIDE_LIMIT`, `LIMIT_AHEAD`, `TARGET_CLAMPED`, `VELOCITY_CLAMPED`, `JERK_RAISED`, `FROZEN`.
+
+**`FALLBACK` is reported only when real.** Measured: an axis riding a bound at full jerk — the release
+ramp onto `MaxVelocity`, the hardest stop onto the target — ends every scan on that bound to rounding,
+nothing tests feasible, and the fallback picks the right jerk anyway (every release ramp of an
+ordinary move ran through it, ~70 scans; on a 4-scan decel ramp most of the braking). So the flag is
+set only when the jerk **actually applied** (after the clamp) misses a bound by more than its window
+(velocity by `InVelocityWindow`, target and limits by `InPositionWindow`); one extra `JerkHolds`,
+fallback scans only, the jerk is unchanged. Asking the hardest jerk instead (the first version) hid
+real misses: the fallback does not always pick it (see Open, feed hold at a limit). With that, plain moves report nothing unless they really pass the
+target (short ramps at 1 ms: overshoot and `FALLBACK` + `FORCED_OVERSHOOT` together; at 0.1 ms
+neither).
+
+Every check outside `test_input` printed digit for digit what it did before (plain moves unchanged).
 
 ### Why end-of-scan, and why a search
 
@@ -304,14 +357,30 @@ backed out because measurement contradicted them — assume the same will happen
   sides — the limit moved behind the axis (left outside it) under seven commands, a jog into the
   limit changed on the way, an axis running away and braking hard (the old scratch `wall.c`), the
   limit moved ahead of a running axis. `test_input`: NaN / inf / out-of-range command, scan period,
-  software limit and state. `test_vel`, `test_acc`, `test_dec`, `test_jerk`, `test_allparams`
+  software limit and state; feed hold (`MaxVelocity` 0 mid-move: no error, rules, within its brake
+  distance, standing exactly); a broken field of the limit set mid-move at three moments (reported
+  with the right `ErrorId`, stopped on the previous set, that set carried on unchanged); no valid set
+  known (frozen, or braked on the motion parameters when only a limit is broken); one constructed
+  case per warning bit; plain moves report nothing unless they overshoot; a broken `JerkApplicable`
+  gives exactly the stop on the previous one. `test_vel` also draws `MaxVelocity` = 0 (feed hold)
+  at ~10 % of its lowerings, released to the base when the clock runs out; `TestCheckScan` judges the
+  velocity rule under a hold on `InVelocityWindow` instead of `MaxVelocity`. `test_vel`, `test_acc`, `test_dec`, `test_jerk`, `test_allparams`
   (shared code in `test_random.h`): motion parameters redrawn on a **Fibonacci clock** — from a random
   moment of each move, changes 1, 1, 2, 3, 5, 8 … scans apart (~22 per move, up to ~30 s), each drawn
   from the move's base value, never compounded: one parameter raised x1..x100 or lowered x0.01..x1,
-  or all four x0.01..x100 (user). Each runs five ways: plain, with software limits (target
+  or all four x0.01..x100 (user). Each runs six ways: plain, with software limits (target
   sometimes beyond one), limits plus a new target at ~30 % of the changes, a jog between the limits
-  (speed and direction redrawn at ~30 %), and limits moved at ~30 % (sometimes past the axis, which is
-  left outside). `test_optimal`: rest-to-rest move time against the closed-form shortest
+  (speed and direction redrawn at ~30 %), limits moved at ~30 % (sometimes past the axis, which is
+  left outside), and a velocity command with no limits (redrawn at ~30 %; between two changes the
+  velocity may pass the command, clamped to MaxVelocity, only as far as the state's settling velocity
+  at the change carried it, and it has to land exactly on it). `test_velocity`: velocity commands,
+  no limits. One order lower than a position move, so the shortest change is closed:
+  `dv/A + A/J` (`dv >= A^2/J`) else `2 sqrt(dv/J)`, on MaxAcceleration while the speed grows and
+  MaxDeceleration while it shrinks. Same-sign changes within 0.5 % + 3 scans of it (misses rerun at
+  a tenth of the scan); crossing zero between one phase of the whole change on the larger
+  acceleration and the two phases braking then speeding up; any start state with an acceleration on,
+  a new command mid-change, per-scan jitter — every one lands exactly, holds, and never passes the
+  command unless forced. All pass. `test_optimal`: rest-to-rest move time against the closed-form shortest
   jerk-limited move (phase from 0 to v: `T = v/A + A/J` if `v >= A^2/J` else `2 sqrt(v/J)`, distance
   `v T / 2`; peak velocity by bisection when MaxVelocity is not reached) — within 0.5 % + 3 scans,
   and never shorter. Measured: the core converges on it (1.00000–1.00002 at 0.01 ms); a miss is
@@ -337,18 +406,26 @@ backed out because measurement contradicted them — assume the same will happen
   exits 0 passed, 1 failed on known defects only, 2 a regression or a new failure; `test_all`'s
   summary tells them apart, so a red suite no longer hides a new break. After an accepted change:
   `OTG_RECORD_BASELINE=1 build/tests/test_all` rewrites every baseline; review the diff before keeping it.
-- **Tools, not tests** (none of them fail the suite):
+- **Tools, not tests** (none of them fail the suite). `mutate.py` and `matrix.sh` run in **GitHub
+  Actions after every push** (`.github/workflows/mutation.yml`, `matrix.yml`, badges in the README;
+  each exits 1 when red) — **do not run them locally as part of verifying a change** (user): they
+  take ~15 min, `test_all` is the local check.
   `tests/coverage.sh` — gcov over `test_all` (option `OTG_COVERAGE`): 99.4 % of lines, 98.7 % of
-  branches taken. Never run: `solveQuadratic`'s "no real root", the "cannot happen" t1 at line ~188,
-  and the `to_limit < room` half of `ApplicableJerk`'s limit test — dead since targets are clamped
-  into the limits (the limit can no longer come before the target).
+  branches taken. Never run: `solveQuadratic`'s "no real root" and the "cannot happen" t1 at line
+  ~188 — both defensive, kept. A third, the `to_limit < room` half of `ApplicableJerk`'s room test,
+  was dead once targets were clamped into the limits (no limit can come before the target) and is
+  gone: the limit is asked only when no target lies ahead; every baseline check unchanged.
   `tests/matrix.sh` — `test_all` under -O0/-O1/-O3/-march=native (and clang when installed) must
   print what -O2 prints, digit for digit. All same; `-march=native` differed (47 lines) until
   `-ffp-contract=off` (see Build).
-  `tests/mutate.py` — puts 13 known bugs back into a copy of the core (no release, no pass 0, no
+  `tests/mutate.py` — puts 15 known bugs back into a copy of the core (no release, no pass 0, no
   top try, no target clamp, J_applicable off / uncapped, 0.1666667, 5 bisection steps, no turn in
-  the stop test, no jerk walk-back, park ignoring acceleration, in position short of the target, jog
-  not a move to the limit) and checks `test_all` flags each as a regression: 13/13 caught.
+  the stop test, no jerk walk-back, park ignoring acceleration, in position short of the target,
+  velocity command no bound, never parking at velocity, jog not a move to the limit) and checks
+  `test_all` flags each as a regression: 15/15 caught (a stale pattern or a mutation that does not
+  build now fails it too). Dropped: `>=` in the fallback's first branch,
+  which survived — since a jog with limits is a move to the limit both branches pick the same jerk at
+  that tie, so it changes nothing.
   `build/tests/bench_scan` — wall-clock cost per scan, 1e6 scans: mean 56–180 ns, 99.9 % under
   0.65 µs; the max (30–130 µs) is the OS, not the core.
   Checked against the pre-fix core: every one of its bugs fails a test.
@@ -367,9 +444,11 @@ backed out because measurement contradicted them — assume the same will happen
   `InPositionWindow`, as for a target; a breach up to `1000 * J * dt^3` is granularity (`info`) —
   measured: those are 12–109 of that unit at 1 ms and all gone at 0.1 ms, the real ones started at
   ~2500.
-- **Broken input expectations (decided, user)**: the outcome is checked, not the mechanism —
-  outputs finite, the speed never grows, the axis never travels further than its entry brake
-  distance. Freezing and braking to a stop both pass.
+- **Broken input expectations (decided, user)**: outputs finite, the speed never grows, the axis
+  never travels further than its entry brake distance — past it by up to `1000 * J * dt^3` is
+  granularity (`info`; a discrete brake, measured 9.6e-5 → 9.7e-7 → 5.4e-9 mm at 1 / 0.1 / 0.01 ms),
+  the same band as the software limits. A broken set or command brakes on the previous / current
+  parameters (see "Broken input and status"); a broken state or period freezes.
 - **Reference**: the optimal brake integrated numerically (`TestReferenceBrake`). Within a phase the
   jerk is constant, so each step's polynomial is exact; the step is halved until each phase change
   lands on a step boundary, and lands exactly on `max_dec`. ~1e-12 where the formula is exact. That is
@@ -403,7 +482,7 @@ hardest stop beyond granularity, never `InPosition` outside one (`test_limits`).
 
 ## Open
 
-`ctest` is red on purpose: `test_params`, `test_stress`, `test_limits`, `test_input`, `test_jerk`,
+`ctest` is red on purpose: `test_params`, `test_stress`, `test_limits`, `test_vel`, `test_jerk`,
 `test_allparams`, `test_scan` fail on the items below (all recorded in the baseline as known).
 
 - **Scan jitter overshoots a little.** With the period varying per scan or stepping 1 → 4 ms, a
@@ -429,18 +508,21 @@ hardest stop beyond granularity, never `InPosition` outside one (`test_limits`).
 - **Overshoot not forced moved a little** with J_applicable and the release (`test_abuse`, info):
   hard/soft 384 → 423 (worst 2.4 → 2.87 mm), 10-scan ramp 76 → 94 (1.99 → 2.63 mm), ordinary 78 → 79;
   `test_moves` short ramps 171 → 177 (worst unchanged 0.188 mm). Not traced.
-- **No input guard.** NaN position target: `diff_pos >= 0` is false, read as "no target", runs at
-  `MaxVelocity` for ever; NaN velocity target: `dmin(V, NaN)` gives `V`; an invalid `Type` is read as
-  velocity; NaN `deltaTime` or state spreads NaN. `test_input`: every case fails.
-- **Unusable motion parameters.** A motion parameter at 0 / negative / NaN / inf makes the core
-  return the state it was handed: nothing moves and nothing says why (`MotionLimitsInit` zeroes all
-  four, so a forgotten field does this). Hazard: the position does not advance while the velocity
-  stays non-zero, so a caller that feeds that position to a drive commands an instant stop. What to
-  do about a bad value (keep the last valid ones, brake on them with a velocity-0 command, latch the
-  stop until a new command trigger re-checks, derive a missing jerk as `a^2/v`) is decided and
-  belongs to the motion layer, which lives in another repo — not here. A missing jerk derived as
-  `a^2/v` measured 161/1000 moves overshooting at 1 ms (worst 0.2 mm), against 524/1000 and 1.6 mm
-  for "reach the acceleration in one scan".
+- **Feed hold riding a software limit turns the velocity past 0** (`test_vel`, 7/1800 moves, all
+  with limits; settling velocity up to 30x `InVelocityWindow`, reported as `FALLBACK`). A hold that
+  arrives while the axis brakes onto a limit on its hardest stop: the stop no longer fits exactly
+  (constant jerk per scan, granularity), the fallback's "brake the motion" branch decides its release
+  on the start of the scan and holds `max_dec` one scan too long — the velocity crosses zero by up to
+  `max_dec * dt` and comes back. Invisible with `MaxVelocity > 0` (crossing zero breaks no bound).
+  The end-of-scan release was measured worse once (see "Software limits"); a release jerk solved
+  inside the scan is not tried. Not fixed.
+- **Frozen with nothing to brake on.** A broken motion parameter on a fresh state (no
+  `LastValidLimits` yet, `MotionLimitsInit` zeroes all four, so a forgotten field does this), or a
+  broken state / `deltaTime`, still returns the state as handed in: the position does not advance
+  while the velocity may stay non-zero. It is reported (`FROZEN`), not solved; latching and a derived
+  jerk stay with the motion layer. A missing jerk derived as `a^2/v` measured 161/1000 moves
+  overshooting at 1 ms (worst 0.2 mm), against 524/1000 and 1.6 mm for "reach the acceleration in one
+  scan".
 - **Velocity window.** Like the position window, `InVelocityWindow` must exceed what one scan of
   full jerk changes (`jerk*dt^2`): with a jerk ramp under one scan the velocity hunts ±0.009 mm/s
   around the command and never enters the default 1e-3 window.
@@ -489,7 +571,7 @@ gcc -fsyntax-only -std=c99 -Wall -Wextra -Wpedantic -Wconversion -Wshadow src/Tr
 
 Targets: `motioncore`, a static library holding the C core alone (links `m`); `test_brake`,
 `test_moves`, `test_params`, `test_stress`, `test_abuse`, `test_limits`, `test_input`, `test_vel`, `test_acc`,
-`test_dec`, `test_jerk`, `test_allparams`, `test_optimal`, `test_scan`, `test_scale`, and `test_all`,
+`test_dec`, `test_jerk`, `test_allparams`, `test_optimal`, `test_scan`, `test_scale`, `test_velocity`, and `test_all`,
 which runs them all one after the other (each test compiled again as an object library with `main`
 renamed to `<test>_main`, so their statics stay apart; exit 0 / 1 known defects / 2 regression; not
 a ctest entry, it would run everything twice)

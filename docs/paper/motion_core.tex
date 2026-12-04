@@ -53,7 +53,7 @@ nothing is kept between calls and nothing is written back. Everything a motion c
 is deliberately left to the layer above: the state machine, \code{Done}/\code{Busy}/\code{Aborted},
 buffer modes, blending and stop priority. Blending needs nothing extra from the core, because handing
 in a fresh command on any scan is what it is built for. A feed override is a scaled
-\code{MaxVelocity}.
+\code{MaxVelocity}; at 0\,\% the axis brakes and stands.
 
 Jerk-limited online trajectory generation is a worked field. Reflexxes~\cite{kroeger} and Ruckig~\cite{ruckig}
 solve the multi-axis, time-synchronised problem with arbitrary target states. This core solves the
@@ -69,12 +69,14 @@ $\Delta t$ is the scan period. Primes denote end-of-scan values.
 \section{Interface}
 
 \begin{lstlisting}
-typedef struct { double Position, Velocity, Acceleration; } MotionState;
 typedef struct { double MaxVelocity, MaxAcceleration, MaxDeceleration, Jerk,
                  NegativeLimit, PositiveLimit, InPositionWindow, InVelocityWindow; } MotionLimits;
+typedef struct { double Position, Velocity, Acceleration, JerkApplicable;
+                 MotionLimits LastValidLimits; double LastValidJerkApplicable; } MotionState;
 typedef enum   { MOTION_COMMAND_POSITION, MOTION_COMMAND_VELOCITY } MotionCommandKind;
 typedef struct { MotionCommandKind Type; double Target; } MotionCommand;
-typedef struct { MotionState State; double Jerk, BrakeDistance; int InPosition, InVelocity; } TrajectoryStep;
+typedef struct { MotionState State; double Jerk, BrakeDistance; int InPosition, InVelocity;
+                 int Error; MotionErrorId ErrorId; unsigned Warnings; } TrajectoryStep;
 
 double BrakeDistance(double v, double a, double max_dec, double jerk);   /* magnitude, to v = 0 */
 TrajectoryStep GenerateTrajectory(const MotionState *, const MotionLimits *,
@@ -88,8 +90,16 @@ some axes five-fold.
 
 \section{One scan}
 
-Figure~\ref{fig:flow} shows the order of operations. The parameters are checked first: each must be
-finite and positive, otherwise nothing moves. Next comes the brake distance of the entry state, which
+Figure~\ref{fig:flow} shows the order of operations. The input is checked first: the state and the
+scan period must be finite, the motion parameters finite and positive (\code{MaxVelocity} may be 0, a
+feed hold: the scan becomes a velocity command of 0), the software limits and windows finite, the
+command a known kind with a finite target. Input that fails is never taken. A broken parameter set
+brakes the axis to a stop on the last set that was valid as a whole, which the state carries
+(\code{LastValidLimits}, written by the core and handed back by the caller like the velocity); a
+broken \code{JerkApplicable} the same way on the previous one (\code{LastValidJerkApplicable}); a
+broken command brakes it on the parameters handed in; a broken state or scan period cannot be
+integrated and is returned as it came. \code{ErrorId} names the input, PLCopen style; the core does
+not latch, holding the axis in an error stop is the motion layer's job. Next comes the brake distance of the entry state, which
 is an output. Then the park check: inside the position (or velocity) window the motion is zeroed and
 the scan returns early. Then a direction frame is chosen. A position command takes the sign of the
 position error, a velocity command the sign of the \emph{velocity} error. The scan is solved in that

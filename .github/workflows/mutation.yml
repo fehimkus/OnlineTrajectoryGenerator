@@ -1,0 +1,23 @@
+# puts known bugs back into a copy of the core and checks the test suite flags each one as a
+# regression (tests/mutate.py). slow - one full build and test_all per mutation - so it runs here
+# after every push, not by hand. red: a mutation survived, is stale or does not build
+name: mutation
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: mutation-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mutate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: mutations
+        run: python3 tests/mutate.py
