@@ -100,8 +100,8 @@ int main(void)
 
         const Sweep mid = RunSweep(2, 600, 1e-3, 0.1, 1.0, 0.1, 1.0);
         ReportRules("ordinary axes, 1 ms:", &mid.rules);
-        TEST_INFO("ordinary axes, 1 ms: %d moves, unsettled %d, overshoot in %d, worst %.3g mm (known: ~1 in 2000 moves ends in the"
-                  " over-braking state the brake distance misjudges, see the signed stop displacement)",
+        TEST_INFO("ordinary axes, 1 ms: %d moves, unsettled %d, overshoot in %d, worst %.3g mm (was ~1 in 2000 before the stop test"
+                  " learnt the return leg of a turn)",
                   mid.moves, mid.unsettled, mid.overshoots, mid.worst_overshoot);
 
         const Sweep mid_fine = RunSweep(2, 150, 1e-4, 0.1, 1.0, 0.1, 1.0);

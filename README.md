@@ -24,8 +24,9 @@ GenerateTrajectory(&state, &limits, &go, dt);
 ```
 
 The second is what an `MC_MoveVelocity` or a jog is built on. There is no target to stop at, so the
-software position limits are the only thing that bounds the travel — set them and the axis comes to
-rest exactly on the limit, jerk-limited all the way.
+software position limits are the only thing that bounds the travel — set them and the axis brakes
+to rest on the limit, jerk-limited all the way (an axis that has to turn round first is still an open
+case, see below).
 
 ![The test rig](docs/rig.png)
 
@@ -56,50 +57,66 @@ A feed override is simply a scaled `MaxVelocity` passed in.
 
 ## What has been verified
 
-Every number below is measured, not estimated.
+Every number below is measured, not estimated, and comes from `ctest` (`tests/`, plain C, ~16 s)
+at a 1 ms scan unless stated. Motion parameters are randomised **independently** of each other.
 
 | Stage | Check | Result |
 |---|---|---|
-| **Brake distance** | against a 2e-7 s integration of the optimal brake, 2991 random states, every regime and both directions | **0.0000 mm** worst difference |
-| **Full moves** | 2000 moves per scan period with **all four limits randomised**, at 1 ms and 0.2 ms | overshoot **0.0000000 mm**, **zero** target crossings |
-| **Velocity commands** | 2000 runs per scan period, random start state and command, limits randomised | **2000/2000** land on the command exactly, `\|v - cmd\|` = **0.0e+00**, no wander afterwards, `MaxVelocity` never exceeded |
-| **Software limits** | a velocity command driven into a position limit | comes to rest at **100.000000 mm** against a 100 mm limit, worst breach 3.7e-07 mm |
-| **Acceleration limits** | same sweep, `max_acc` while speeding up, `max_dec` while slowing down | **never exceeded** |
-| **Jerk limit** | same sweep | worst excursion **4.4e-10** |
-| **Direction symmetry** | 5000 mirrored move pairs, every sign flipped | `\|forward + backward\|` = **0.000e+00**, bit-identical |
-| **Real-time cost** | 200k scans, -O2 | **0.147 µs** per scan, **0.015 %** of a 1 ms cycle |
+| **Brake distance** | against the optimal brake integrated numerically, five regimes and every branch switch from both sides, both directions | worst **4e-11 mm**, relative error ≤ 1e-10 |
+| **Whole moves** | 400 slow axes at 1 ms, 150 ordinary axes at 0.1 ms | overshoot **0**, every move settles |
+| **Short jerk ramps** | 800 moves with ramps down to 5 ms | 171 overshoot, worst **0.188 mm** — scan granularity, it shrinks with the scan period (see below) |
+| **Velocity commands** | 600 runs, random start state and command | **600/600** land exactly, `\|v - cmd\|` = **0** |
+| **Jerk and acceleration** | every scan of every test, against the parameters in force on that scan | **never exceeded** (outside a zero crossing, see below) |
+| **Parameters changed mid-move** | each parameter lowered and raised, all four redrawn, three random changes per move | jerk and acceleration never exceeded |
+| **Stress** | 2000 moves, 10695 random triggers (parameters x0.2..x5, new commands) | **0** swinging around the target, no NaN |
+| **Abuse** | a deterministic matrix: 5 axes x 24 parameter patterns x 6 motion phases x 3 burst spacings x 5 command kinds, 8640 rounds, 9.4e7 scans | **0** swinging around the target |
+| **Direction symmetry** | 300 mirrored move pairs, every sign flipped | `\|forward + backward\|` = **0**, bit-identical |
+| **Real-time cost** | 200k scans, -O2 | about **0.1 µs** per scan, 0.01 % of a 1 ms cycle |
 | **Determinism** | scan path audited | no allocation, no recursion, no unbounded loop — fixed cost every cycle |
 
 The rig in the screenshot is the test bench: an absolute handwheel sampled *inside* the scan loop,
 four live charts against their limits, an adjustable scan period, and a random button that
 randomises the target and all four dynamic limits at once.
 
+`docs/paper/motion_core.pdf` explains the whole motion logic with diagrams, and how each number above
+was measured.
+
 ## What is not verified yet
 
 Stated plainly, because a motion core that oversells itself is worse than one that does not exist.
 
-- **The signed stop displacement.** The position feasibility test uses a brake distance that carries
-  no direction. While the axis runs *away* from the target it reports the distance to standstill the
-  other way, so the test can pass right up to the turnaround. 189 of 20000 random *(velocity,
-  acceleration)* start states still ring because of it, and it is the same defect behind a residual
-  software-limit breach (999 of 1000 moves rest exactly on the limit; the worst breach is 7.8 mm at
-  a 1 ms scan and it shrinks with the scan period). One quantity fixes both: the signed displacement
-  to reach `v = 0` **and** `a = 0`. This is the next piece of work.
+- **Software position limits.** An axis that turns round has to be able to stop on the way back.
+  The target test knows this; the limit test does not yet. In a dedicated experiment with 2000 axes
+  running away from a limit, about 620 swing around it instead of resting on it. This is open.
+- **`MaxAcceleration` at a direction reversal.** A deceleration that was legally `MaxDeceleration`
+  while slowing becomes an *acceleration* the moment the velocity crosses zero. When
+  `MaxDeceleration > MaxAcceleration` it is over `MaxAcceleration` until the jerk walks it back. The
+  parameters mean what PLCopen means (by speed), so this is a violation. A fix is measured but not
+  in yet: on its own it made another case worse, and it needs a change to what the core does when
+  nothing is feasible.
+- **Short jerk ramps.** When `MaxAcceleration / Jerk` is only a few scans long, moves overshoot.
+  It is scan granularity: from a ramp of 20 scans on, nothing overshoots. Rule of thumb for the
+  caller: `Jerk <= min(MaxAcceleration, MaxDeceleration) / (20 * deltaTime)`, `InPositionWindow`
+  above `Jerk * deltaTime^3` and `InVelocityWindow` above `Jerk * deltaTime^2`.
 - **Hardware.** Everything above is simulation. No drive, no real scan jitter, no drive that fails
   to follow the jerk command. `deltaTime` is a plain parameter — calling the core on a deterministic
   cycle is the integrator's responsibility.
-- **Velocity mode at a zero crossing.** An acceleration that was legally `max_dec` while slowing a
-  backward motion becomes an *acceleration* the moment the velocity crosses zero; if `max_acc` is
-  smaller it is briefly over it. The core walks it back at the jerk limit — dropping it instantly
-  would break jerk — so the excursion is bounded by `max_dec - max_acc` and unavoidable. Some
-  reversing velocity commands also pass the command and come back before settling exactly on it.
 - **A start state already past the velocity limit** will exceed it on the way down by
   `a0^2 / (2 * jerk)`. Nulling that acceleration costs exactly that much velocity and nothing can
   prevent it; it is physics, not a defect, but a real system needs a policy for it.
 
 ## Build
 
-Requires Qt6 (Widgets + Charts), CMake and a C++17 compiler.
+The test rig requires Qt6 (Widgets + Charts), CMake and a C++17 compiler. The core and its tests
+need only CMake and a C compiler:
+
+```bash
+cmake -B build-core -S . -DOTG_BUILD_RIG=OFF
+cmake --build build-core -j
+(cd build-core && ctest)
+```
+
+With the rig:
 
 ```bash
 cmake -B build -S .

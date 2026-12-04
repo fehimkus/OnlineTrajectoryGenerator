@@ -1,0 +1,508 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[margin=2.4cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage[hidelinks]{hyperref}
+\usepackage{caption}
+\usepackage{float}
+
+\graphicspath{{../figures/}}
+\captionsetup{font=small,labelfont=bf}
+\lstset{basicstyle=\ttfamily\small,columns=fullflexible,keepspaces=true,frame=single,rulecolor=\color{gray!40},
+        backgroundcolor=\color{gray!5},xleftmargin=4pt,xrightmargin=4pt,breaklines=true,language=C}
+
+\newcommand{\jmax}{J}
+\newcommand{\dmax}{D}
+\newcommand{\amax}{A_{\max}}
+\newcommand{\code}[1]{\texttt{#1}}
+
+\title{A Single-Scan Jerk-Limited Trajectory Core:\\ Design, Direction Reversals and Verification}
+\author{OnlineTrajectoryGenerator}
+\date{December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent
+This note describes the trajectory core in this repository: a pure C99 function that, once per
+controller scan, takes the state of one axis, the motion parameters in force and a position or
+velocity command, and returns the state one scan later. The core keeps no state of its own. Every
+constraint is stated on the state at the \emph{end} of the scan, and the jerk is found by a bounded
+bisection that acts as a stopwatch for the switching instant of a bang-bang profile. The central
+part of the note is the treatment of direction reversals. An axis that runs away from its target
+while braking reaches zero velocity with a deceleration still applied. That deceleration then pushes
+it back towards the target, and if the remaining distance is too short the axis swings around the
+target for ever. We derive the reversal in closed form: the acceleration left at the turn is
+$A=\sqrt{a^2-2J|v|}$ and the return leg is exactly $\mathrm{BrakeDistance}(0,A)$. The fix needs no new
+function, only a corrected stop test and one extra pass of the search. It removes the swing in every
+test we have: from 19 of 2000 stress moves and 121 of 8640 deterministic abuse rounds to zero.
+We also report a proposed one-line rule that keeps $|a|\le\amax$ at reversals, a measured condition
+that ties the jerk ramp to the scan period, and the questions that are still open.
+\end{abstract}
+
+\section{Scope}
+
+The core answers one question per scan: \emph{given where the axis is, what it may not exceed and
+what it is told to do, what is the state one scan later?} It owns nothing. There is no axis object,
+nothing is kept between calls and nothing is written back. Everything a motion controller is made of
+is deliberately left to the layer above: the state machine, \code{Done}/\code{Busy}/\code{Aborted},
+buffer modes, blending and stop priority. Blending needs nothing extra from the core, because handing
+in a fresh command on any scan is what it is built for. A feed override is a scaled
+\code{MaxVelocity}.
+
+Jerk-limited online trajectory generation is a worked field. Reflexxes~\cite{kroeger} and Ruckig~\cite{ruckig}
+solve the multi-axis, time-synchronised problem with arbitrary target states. This core solves the
+easier single-axis problem with zero target velocity. Its value lies in ownership, auditability and
+the verification trail, not in novelty.
+
+\paragraph{Terminology.} \code{MaxVelocity}, \code{MaxAcceleration}, \code{MaxDeceleration} and
+\code{Jerk} are \emph{motion parameters}. ``Limit'' is reserved for the software position limits
+\code{NegativeLimit}/\code{PositiveLimit}. Below, $v,a$ are the velocity and acceleration, $\jmax$ is
+the jerk parameter, $\dmax$ is \code{MaxDeceleration}, $\amax$ is \code{MaxAcceleration} and
+$\Delta t$ is the scan period. Primes denote end-of-scan values.
+
+\section{Interface}
+
+\begin{lstlisting}
+typedef struct { double Position, Velocity, Acceleration; } MotionState;
+typedef struct { double MaxVelocity, MaxAcceleration, MaxDeceleration, Jerk,
+                 NegativeLimit, PositiveLimit, InPositionWindow, InVelocityWindow; } MotionLimits;
+typedef enum   { MOTION_COMMAND_POSITION, MOTION_COMMAND_VELOCITY } MotionCommandKind;
+typedef struct { MotionCommandKind Type; double Target; } MotionCommand;
+typedef struct { MotionState State; double Jerk, BrakeDistance; int InPosition, InVelocity; } TrajectoryStep;
+
+double BrakeDistance(double v, double a, double max_dec, double jerk);   /* magnitude, to v = 0 */
+TrajectoryStep GenerateTrajectory(const MotionState *, const MotionLimits *,
+                                  const MotionCommand *, double deltaTime);
+\end{lstlisting}
+
+The core depends on nothing but \code{math.h}. The motion parameters are used exactly as handed in:
+they are never reordered, raised or written back. Comparing them with each other would be a unit
+error (mm/s against mm/s$^2$). An earlier version did that and silently raised the acceleration of
+some axes five-fold.
+
+\section{One scan}
+
+Figure~\ref{fig:flow} shows the order of operations. The parameters are checked first: each must be
+finite and positive, otherwise nothing moves. Next comes the brake distance of the entry state, which
+is an output. Then the park check: inside the position (or velocity) window the motion is zeroed and
+the scan returns early. Then a direction frame is chosen. A position command takes the sign of the
+position error, a velocity command the sign of the \emph{velocity} error. The scan is solved in that
+frame and the sign is put back on the way out. Which acceleration parameter applies follows the
+\emph{speed}, not the sign of the acceleration: $\amax$ while the speed grows, $\dmax$ while it
+shrinks.
+
+\begin{figure}[H]
+  \centering\includegraphics[width=0.86\linewidth]{scan_flow.png}
+  \caption{One call of \code{GenerateTrajectory}. The jerk search and the fallback are the only parts with any freedom.}
+  \label{fig:flow}
+\end{figure}
+
+\section{The brake distance}
+
+\code{BrakeDistance} is the length of the hardest stop that is still jerk-limited. It is an if/else
+tree over the state, written on magnitudes. Figure~\ref{fig:brake} shows the general case with its
+four phases: (1) jerk $-\jmax$ nulls an acceleration that still speeds the axis up; (2) jerk
+$-\jmax$ raises the deceleration towards $\dmax$; (3) the deceleration is held at $\dmax$; (4) jerk
+$+\jmax$ releases it so that velocity and acceleration reach zero together. Each branch splits into
+a trapezoid or a triangle, depending on whether $\dmax$ is reached. Starting from $a=0$:
+\begin{equation}
+  B(v) = \begin{cases} \dfrac{v^2}{2\dmax} + \dfrac{v\,\dmax}{2\jmax}, & v \ge \dmax^2/\jmax \quad\text{(trapezoid)}\\[2ex]
+                        \dfrac{v^{3/2}}{\sqrt{\jmax}}, & v < \dmax^2/\jmax \quad\text{(triangle)} \end{cases}
+  \label{eq:B}
+\end{equation}
+The branches are picked on exact signs, with no tolerance. Every formula is continuous at each split,
+so no tolerance band is needed. An earlier absolute band on $a\cdot v$ was a bug: that product is in
+mm$^2$/s$^3$, and the band misclassified a real state ($v=0.188$, $a=5.3\cdot10^{-6}$) as standing
+still. The function is checked against an independently integrated optimal brake in five regimes and
+at every branch switch from both sides. The worst relative error is about $10^{-10}$.
+
+\begin{figure}[H]
+  \centering\includegraphics[width=0.86\linewidth]{brake_profile.png}
+  \caption{The hardest stop from a state that is still speeding up. Integrated phase by phase; the end position matches \code{BrakeDistance}.}
+  \label{fig:brake}
+\end{figure}
+
+\section{The jerk search}
+
+\subsection{Why the end of the scan}
+
+Every constraint is a statement about the state the axis will be in at the \emph{end} of the scan.
+Tested on the current state, every switching point lands one scan late. What one late scan costs is
+$\amax\,\Delta t$ of velocity at the velocity limit, and the matching distance at the target. A
+jerk-limited axis can never give that back.
+
+\subsection{A stopwatch, not a control law}
+
+The time-optimal jerk is bang-bang: it is always $\pm\jmax$ (or $0$ while a parameter is held). The
+unknown is \emph{when inside the scan} the jerk switches, and that instant almost never lands on a
+scan boundary. Applying $+\jmax$ for 40\,\% of a scan and $0$ for the rest changes the acceleration by
+as much as $0.4\jmax$ applied for the whole scan. An intermediate jerk is therefore how ``the switch
+fell 40\,\% into this scan'' is written down. In an earlier measurement, about 48\,\% of scans came out
+at $\pm\jmax$, 51\,\% at $0$ and 0.2\,\% fractional. These fractional scans are load-bearing: snapping
+them to bang-bang brings the overshoot back.
+
+\subsection{The constraints and the interval}
+
+For a trial jerk $j$, the end-of-scan state $(x',v',a')$ follows from the exact cubic polynomials.
+The trial is accepted when
+\begin{align}
+  & -a_{\text{down}} \le a' \le a_{\text{up}}, \label{eq:acc}\\
+  & v' + \frac{a'|a'|}{2\jmax} \le v_{\text{bound}}, \label{eq:settle}\\
+  & \text{reach}(v',a') \le d' \quad\text{(position commands, Section~\ref{sec:reversal})}, \label{eq:stop}\\
+  & \text{the stop stays inside the software limits.}\nonumber
+\end{align}
+Condition~\eqref{eq:settle} is where the velocity settles once the acceleration is nulled. The two
+acceleration bounds in~\eqref{eq:acc} are two-sided, so they are solved for the jerk in closed form.
+The search then runs on
+$[\,j_{\text{bottom}},\,j_{\text{top}}\,]=\bigl[\max(-\jmax,(a_{\text{floor}}-a)/\Delta t),\ \min(\jmax,(a_{\text{up}}-a)/\Delta t)\bigr]$.
+Every test left inside the loop fails only when the jerk is too \emph{large}. The feasible set is
+therefore one interval, and the search finds its upper end (Figure~\ref{fig:search}). The negative
+software limit is the exception; see Section~\ref{sec:open}.
+
+\begin{figure}[H]
+  \centering\includegraphics[width=0.86\linewidth]{jerk_search.png}
+  \caption{The bisection. Pass~0 tests the bottom of the interval, which a bisection on midpoints never reaches.}
+  \label{fig:search}
+\end{figure}
+
+The search uses 15 halvings plus one pass for the bottom. It needs no allocation, no recursion and no
+unbounded loop, so it costs the same every scan: about $0.10\,\mu$s on the development machine, against
+$0.085\,\mu$s before the bottom pass was added (200\,000 scans, \code{-O2}). When
+no midpoint failed, the top is applied exactly. Without that, the output would only converge towards
+$+\jmax$ and never read it exactly.
+
+\section{Direction reversals}
+\label{sec:reversal}
+
+\subsection{The swing}
+
+Take an axis that runs away from its target ($v<0$ in the target frame) and brakes that motion
+($a>0$). Before the fix, the stop test was
+\begin{lstlisting}
+ok = (diff_end >= 0.0) && (brake_end <= diff_end);
+\end{lstlisting}
+with \code{brake\_end} a magnitude. For an axis running away, the stop it measures points
+\emph{away} from the target. The test compared that length with the distance \emph{ahead} and so
+passed almost regardless of the state: nothing stopped the axis from braking as hard as it liked.
+At the turn, $v=0$ with a large acceleration still pointing at the target. From that state the stop
+was longer than the distance left (one trace needed 42\,mm and had 30), so the axis crossed the
+target. On the other side it was again running away and braking, which is the mirror image of the
+start, so the swing never decays (Figure~\ref{fig:swing}, red).
+
+\begin{figure}[H]
+  \centering\includegraphics[width=0.86\linewidth]{swing.png}
+  \caption{Same start state, before and after the fix. Red: constant-amplitude swing between $-2.5$ and $4.16$\,mm. Blue: parked on the target at 0.277\,s.}
+  \label{fig:swing}
+\end{figure}
+
+\subsection{The acceleration left at the turn}
+
+Along the hardest stop the jerk is $-\jmax$ (in the target frame) until the velocity is zero. While
+the jerk is constant, $\mathrm{d}v = a\,\mathrm{d}t = a\,\mathrm{d}a/j$. Integrating from $(v,a)$ to
+$(0,A)$ gives, for a general constant jerk $j$,
+\begin{equation}
+  A^2 = a^2 + 2\,j\,|v|, \qquad\text{and for the hardest stop}\qquad A = \sqrt{a^2 - 2\jmax|v|}.
+  \label{eq:A}
+\end{equation}
+A reversal with an acceleration still applied happens exactly when $a^2 > 2\jmax|v|$. Otherwise the
+stop ends with $v$ and $a$ at zero together, and there is nothing to turn the axis round.
+
+\subsection{The return leg}
+
+From the turn, with $(v,a)=(0,A)$, the fastest way back to rest is: jerk $-\jmax$ nulls $A$ while the
+axis speeds up towards the target (phase~1); the same jerk continues into a deceleration (phase~2),
+which may be held (phase~3) and is released (phase~4). Phase~1 covers $A^3/(3\jmax^2)$ and ends at
+$v_1=A^2/(2\jmax)$. Phases~2--4 are~\eqref{eq:B} from $(v_1,0)$. Together:
+\begin{equation}
+  R(A) = \frac{A^3}{3\jmax^2} + B\!\left(\frac{A^2}{2\jmax}\right) = \mathrm{BrakeDistance}(0, A).
+  \label{eq:R}
+\end{equation}
+The second equality holds because \code{BrakeDistance} already handles a standing axis with an
+acceleration on: that is its first branch. No new function is needed. $R$ grows roughly with $A^3$
+(Figure~\ref{fig:reversal}, inset): halving $A$ cuts the return about eight-fold.
+
+\begin{figure}[H]
+  \centering\includegraphics[width=0.92\linewidth]{reversal.png}
+  \caption{The reversal after the fix, from the core itself. The search applies $+\jmax$ until the switch S, then $-\jmax$ through the turn T, where $A=800$\,mm/s$^2$ is left, then the brake.}
+  \label{fig:reversal}
+\end{figure}
+
+\subsection{The stop test}
+
+Figure~\ref{fig:stop} shows how the furthest point of the hardest stop towards the target, measured
+from the end of the scan, splits into three cases:
+\begin{equation}
+  \text{reach} = \begin{cases}
+    \mathrm{BD}(v',a') & v' \ge 0 \quad\text{(towards the target)}\\
+    -\mathrm{BD}(v',a') + \mathrm{BD}\!\left(0,\sqrt{a'^2-2\jmax|v'|}\right) & v'<0,\ a'>0,\ a'^2>2\jmax|v'|\\
+    -\mathrm{BD}(v',a') & \text{otherwise,}
+  \end{cases}
+  \label{eq:reach}
+\end{equation}
+with $\mathrm{BD}$ short for \code{BrakeDistance}. The test is $\text{reach} \le d'$, where $d'$ is the distance still left after this scan. The path
+runs start $\to$ turn $\to$ rest, so these points are its extremes. Distances are not added: a
+return away from the target uses up none of the distance ahead.
+
+\begin{figure}[H]
+  \centering\includegraphics[width=0.86\linewidth]{stop_points.png}
+  \caption{The three cases of~\eqref{eq:reach}.}
+  \label{fig:stop}
+\end{figure}
+
+\subsection{How much less jerk: the exact condition}
+
+Write $v>0$ for the speed away from the target, $a_0$ for the acceleration towards it and $d$ for
+the distance. Use a constant jerk $j$ until the turn. Then $A$ follows from~\eqref{eq:A}, the time to
+the turn is $T_0 = 2v/(a_0+A)$ (the acceleration is linear, so its mean times $T_0$ equals $v$), and
+the turn lies at
+\begin{equation}
+  X_0(A) = -\frac{2}{3}\,v^2\,\frac{a_0+2A}{(a_0+A)^2}.
+\end{equation}
+The axis lands exactly on the target when
+\begin{equation}
+  f(A) = X_0(A) + R(A) = d .
+  \label{eq:f}
+\end{equation}
+Both terms increase with $A$: $\mathrm{d}X_0/\mathrm{d}A = \tfrac{4}{3}v^2A/(a_0+A)^3>0$, and $R$ is
+increasing. So $f$ has exactly one root. Multiplying by $(a_0+A)^2$ turns~\eqref{eq:f} into a
+polynomial of degree five (triangle) or six (trapezoid) in $A$. Such polynomials have no general
+closed-form root, so the equation is exact but its root needs an iteration. Because $f$ is
+monotonic, bisection converges to it without any fitting. The closed forms were checked numerically
+over $2\cdot10^5$ random states: $X_0$ against the cubic polynomial to $9\cdot10^{-16}$, $R$ against
+\code{BrakeDistance}$(0,A)$ to $10^{-15}$, and $X_0+R$ at $j=-\jmax$ against an independent
+rest-position routine to $9\cdot10^{-13}$. No sample violated monotonicity.
+
+\subsection{Constant jerk or bang-bang}
+
+Equation~\eqref{eq:f} fixes how much acceleration may be left at the turn. It does not fix how to get
+there. Two strategies are compared in Figure~\ref{fig:strategies}. A \emph{constant} jerk $j^*$
+throughout phase~0 runs further away (turn at $-2.92$\,mm) and lands in 297.1\,ms. \emph{Bang-bang}
+applies $+\jmax$ and switches to $-\jmax$ at the last moment from which the return still stops on the
+target. It turns almost where the latest possible switch would ($-2.51$\,mm) and lands in 276.1\,ms.
+Switching earlier mostly lowers the acceleration left at the turn: 800\,mm/s$^2$, against 980 if the
+switch waits until the acceleration reaches $\dmax$. For
+targets 1, 2 and 4\,mm ahead, the times are 297.4/276.4, 306.1/292.4 and 322.3/318.6\,ms
+(constant/bang-bang).
+
+Bang-bang is what the search already does. With~\eqref{eq:reach} in place, $+\jmax$ is feasible
+until the hardest stop from the end of the scan just reaches the target. The scan in which that
+happens carries a fractional jerk (here $+2805$ at 72\,ms; the switch fell inside the scan). From then
+on, only $j_{\text{bottom}}=-\jmax$ holds. This is why the search must test the bottom of its
+interval: otherwise every midpoint fails and the fallback takes over exactly where it must not.
+
+\begin{figure}[H]
+  \centering\includegraphics[width=0.86\linewidth]{strategies.png}
+  \caption{Constant jerk against bang-bang for the same reversal, from the closed forms.}
+  \label{fig:strategies}
+\end{figure}
+
+\subsection{What changed in the code}
+
+There are two edits, both inside the search loop. First, the stop test~\eqref{eq:reach}:
+\begin{lstlisting}
+const double acc_turn_sq = (acc_end * acc_end) - (2.0 * jerk * (-vel_end));
+double reach_end;
+if (vel_end >= 0.0)                                  reach_end = brake_end;
+else if ((acc_end > 0.0) && (acc_turn_sq > 0.0))     reach_end = (-brake_end) + CalcBrakeDistance(0.0, sqrt(acc_turn_sq), max_dec, jerk);
+else                                                 reach_end = (-brake_end);
+ok = ((diff_end >= 0.0) && (reach_end <= diff_end));
+\end{lstlisting}
+Second, one extra pass that tests the bottom of the interval:
+\begin{lstlisting}
+for (int i = 0; i <= BISECTION_STEPS; i++)
+{
+    const double jerk_try = (i == 0) ? jerk_lo : (0.5 * (jerk_lo + jerk_hi));
+\end{lstlisting}
+The first edit on its own changed nothing: 19 swinging stress moves became 18, and in a dedicated
+run of 2000 moves started away from the target the search found no feasible jerk in 4.1 million
+scans. The second edit removed the swing (Table~\ref{tab:results}). The result is bit-for-bit what an
+earlier, separately written branch obtained with a dedicated rest-position function. That branch
+serves as an independent cross-check of the formulation.
+
+\section{MaxAcceleration at a reversal (proposed)}
+
+A deceleration that is legal while the speed shrinks becomes an \emph{acceleration} the moment the
+velocity crosses zero. If it is larger than $\amax$, it violates the parameter until it is walked
+back (Figure~\ref{fig:acc}). Whether this counts as a violation depends on what the parameters mean.
+By speed (PLCopen style, which is what this core implements) it is one. By the sign of the
+acceleration (a force limit, Ruckig style) nothing changes at the crossing. The quantity that
+matters is again the acceleration left at the turn,~\eqref{eq:A}. Keeping it at or below $\amax$ is
+one more condition in the search:
+\begin{lstlisting}
+ok = ok && ((acc_end <= max_acc) || ((vel_end < 0.0) &&
+            (((acc_end * acc_end) - (2.0 * jerk * (-vel_end))) <= (max_acc * max_acc))));
+\end{lstlisting}
+This condition also fails only for a jerk that is too large, so it fits the one-sided search. It
+lies outside the target test, so it covers velocity commands too. Measured on the stress test
+(about 5000 zero crossings), crossings above $\amax$ drop from 801 to 56, above $2\amax$ from 510 to
+28 and above $5\amax$ from 252 to 13. Of the last 13, 8 follow a parameter change made during the
+crossing itself. Nothing else moved: no swing, no jerk or acceleration violation, mirror runs
+bit-identical, every velocity command lands exactly. The price is time. Over all tests the scan count
+rises by 0.4--0.6\,\%; in the asymmetric example of Figure~\ref{fig:acc} ($\amax=200$, $\dmax=1000$)
+the move takes 0.835\,s instead of 0.67\,s.
+
+\textbf{Decision:} the parameters mean what PLCopen means, so this is a violation and the rule is
+wanted. \textbf{Status:} it was applied, then taken back out. Where the rule cannot be met at all
+(an axis running away from its target, already braking harder than $\amax$, too close to $v=0$ to
+bring that down in time), the search finds nothing and the fallback of the next section takes over.
+Its $+\jmax$ pushes the acceleration further up, the opposite of what the rule asks, and the axis
+went 568\,mm past its target where it had gone 0.039\,mm past before. \code{ctest} did not catch
+this; a separate experiment did. The rule goes in only together with the fallback fix below.
+
+\begin{figure}[H]
+  \centering\includegraphics[width=0.86\linewidth]{acc_reversal.png}
+  \caption{A target behind a cruising axis. The current core crosses $v=0$ with $5\amax$; with the proposed rule it crosses with exactly $\amax$.}
+  \label{fig:acc}
+\end{figure}
+
+\section{The fallback (open)}
+
+When no jerk keeps every constraint, the fallback relieves the constraint that is actually broken
+(Figure~\ref{fig:fallback}). If the settling velocity is already past its bound, it pulls that down.
+Otherwise it brakes the motion the axis has. For an axis running away ($v<0$) that means $+\jmax$.
+With the target as the broken constraint, this is the wrong way: it raises the acceleration at the
+turn and with it the overshoot, while $-\jmax$ would make the overshoot smallest (by the monotonicity
+of $f$). With a software limit \emph{behind} the axis, $+\jmax$ is right. A correct fallback has to
+know which constraint failed. After the fix, the fallback is reached in 95 scans of the dedicated
+run, so on its own the practical effect is small. The acceleration rule of the previous section
+makes it large: the rule can be impossible to meet, and $+\jmax$ then breaks it further.
+
+\textbf{Proposed fix} (measured on a copy, not applied): remember which test failed on pass~0, the
+one that tests the bottom of the interval. If it was a software limit, apply $+\jmax$; otherwise
+$-\jmax$. With the acceleration rule in, this takes the overshoot of the experiment above back from
+568 to 0.039\,mm, lowers the stress-test reversals above $5\amax$ from 13 to 7 and above $2\amax$ from
+28 to 21, and leaves every test result unchanged. Applying $-\jmax$ always is no alternative: an
+axis jogged into a limit then passes it by 265\,m.
+
+\begin{figure}[H]
+  \centering\includegraphics[width=0.8\linewidth]{fallback.png}
+  \caption{The fallback branches. The highlighted branch is the open question.}
+  \label{fig:fallback}
+\end{figure}
+
+\section{Motion parameters and the scan period}
+
+The core does not compare motion parameters with each other, but it can compare a \emph{time} with
+the scan period. The jerk ramp $\min(\amax,\dmax)/\jmax$ is a time. Figure~\ref{fig:ramp} shows the
+overshoot of 20\,000 plain moves against that ramp, counted in scans. With ramps of 20 scans or more
+no move overshoots. Below that the overshoot grows quickly, and under one scan the worst case reaches
+12\,\% of the move. The residual is granularity, not a formula error: in the abuse test the worst
+non-forced overshoot falls from 2.4 to 0.029\,mm, from 1.99 to 0.013\,mm and from 0.047 to
+0.0011\,mm when $\Delta t$ goes from 1 to 0.1\,ms. The measured condition is
+\begin{equation}
+  \jmax \le \frac{\min(\amax,\dmax)}{20\,\Delta t},
+\end{equation}
+together with the known window conditions $\text{InPositionWindow} > \jmax\Delta t^3$ and
+$\text{InVelocityWindow} > \jmax\Delta t^2$. What to do when they are violated (refuse, warn, or lower
+the jerk, which would alter the caller's value) belongs to the motion layer, not to the core.
+
+\begin{figure}[H]
+  \centering\includegraphics[width=0.86\linewidth]{ramp.png}
+  \caption{Overshoot against the jerk ramp in scans. 20\,000 moves, $\Delta t=1$\,ms.}
+  \label{fig:ramp}
+\end{figure}
+
+\section{Verification}
+
+Claims in this project are measured, never estimated. Several plausible fixes were adopted and then
+backed out because a measurement contradicted them. The test suite is plain C and runs with
+\code{ctest} in about 15\,s:
+\begin{itemize}\itemsep0pt
+  \item \code{test\_brake}: \code{BrakeDistance} against a numerically integrated optimal brake.
+  \item \code{test\_moves}: review cases, independent parameter sweeps, mirror runs, velocity commands, unusable input.
+  \item \code{test\_params}: each motion parameter lowered or raised during a move.
+  \item \code{test\_stress}: 2000 moves, each with 1--10 triggers at random moments that scale parameters by $\times0.2$--$\times5$ and/or hand in new commands.
+  \item \code{test\_abuse}: a deterministic matrix of 4320 scripts and 8640 rounds, described below.
+\end{itemize}
+Random numbers come from the tests' own generator, so every run is identical on every platform.
+
+\paragraph{The abuse matrix.} Each script runs three rounds on one axis. Round~1: a move, a burst of
+three parameter changes at a chosen moment, then a wait to see whether it settles. Round~2: a new
+command once parked, and a burst of parameter and command changes at a second moment. Round~3: no
+wait, but another burst at a third moment, then a wait. The moments are picked from the state, not
+the clock, so every phase of a motion is hit on purpose: standing start, speeding up, cruising,
+braking, close to the target, just parked. Bursts are three changes 1 scan, 10\,ms or 100\,ms apart.
+24 parameter patterns cover each parameter alone at $\times0.1$, $\times0.5$, $\times2$ and
+$\times10$, all four together, and mixed cases (accelerate hard and brake soft, and the reverse). Five
+command kinds are used: keep, target ahead, target behind, stop right here, switch mode. There are
+five base axes, including one with a 10-scan jerk ramp. Every scan is checked for jerk and
+acceleration against the parameters in force. Every round is classified as settled, still returning
+from a forced overshoot, or swinging. An overshoot counts as forced when the hardest stop at the last
+change already passes the target.
+
+\begin{table}[H]
+\centering\small
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{lrrr}
+\toprule
+ & before & stop test only & stop test + bottom pass \\
+\midrule
+\code{test\_stress}: swinging (of 2000)            & 19     & 18     & \textbf{0} \\
+\code{test\_abuse}: swinging (of 8640 rounds)      & 121    & --     & \textbf{0} \\
+dedicated run, axis running away: swinging (of 2000) & 495 & 495    & \textbf{0} \\
+\quad scans reaching the fallback while running away & -- & 4.1 M & 95 \\
+\code{test\_moves}, ordinary axes: unsettled / overshoot & 1 / 2 (3.15\,mm) & 0 / 1 & \textbf{0 / 0} \\
+\code{test\_stress}: reversals above $5\amax$      & 1002   & 911    & 252 (13 with the proposed rule) \\
+jerk / acceleration violations, NaN                & 0      & 0      & 0 \\
+\bottomrule
+\end{tabular}}
+\caption{Before and after the reversal fix, $\Delta t = 1$\,ms. ``--'': not measured.}
+\label{tab:results}
+\end{table}
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{lrrrrr}
+\toprule
+base axis (1728 rounds each) & settled & returning & swinging & forced overshoot & not forced (worst) \\
+\midrule
+ordinary                         & 1706 & 22 & 0 & 96  & 78 (0.047\,mm) \\
+accelerates hard, brakes soft    & 1705 & 23 & 0 & 149 & 384 (2.4\,mm) \\
+accelerates soft, brakes hard    & 1727 & 1  & 0 & 32  & 40 (0.025\,mm) \\
+slow, long ramps                 & 1719 & 9  & 0 & 182 & 0 \\
+fast, 10-scan jerk ramp          & 1726 & 2  & 0 & 104 & 76 (1.99\,mm) \\
+\bottomrule
+\end{tabular}
+\caption{\code{test\_abuse} on the current core. The non-forced overshoots fall with the scan period (granularity).}
+\end{table}
+
+\section{Open questions}
+\label{sec:open}
+
+\begin{itemize}
+  \item \textbf{Software limits.} The limit test still uses the turn point only, without the return
+  leg. In a dedicated run that jogs into a limit, 620 of 2000 moves swing on the current core. An
+  earlier branch that also tested the rest point brought this down to 75, of which 72 had jerk ramps
+  shorter than five scans. At a limit there is no park window: the command keeps pushing and the
+  axis chatters at the wall. The negative software limit is also still a two-sided test inside the
+  search.
+  \item \textbf{The fallback}, as discussed above.
+  \item \textbf{MaxAcceleration at reversals}: the rule is decided and measured, and waits for the
+        fallback fix it depends on.
+  \item \textbf{Non-zero target velocity}, \textbf{rotary axes} and \textbf{hardware} (scan jitter,
+  drives that cannot follow the jerk command) are out of scope so far.
+\end{itemize}
+
+\section{Conclusion}
+
+The swing came from one small blind spot: the stop test looked at where the velocity reaches zero,
+not at what the acceleration does there. Stated in terms of the acceleration left at the turn,
+$A=\sqrt{a^2-2\jmax|v|}$, the return leg is an existing quantity, $\mathrm{BrakeDistance}(0,A)$, and
+the fix is a corrected test plus one search pass. The same quantity bounds the acceleration at a
+reversal if the PLCopen reading of $\amax$ is to hold there too. Throughout, the search does not plan
+a profile. It times the switches of a bang-bang one, scan by scan, against constraints stated on the
+end of the scan.
+
+\begin{thebibliography}{9}
+\bibitem{kroeger} T.~Kr\"oger, \emph{On-Line Trajectory Generation in Robotic Systems}, Springer Tracts in Advanced Robotics, vol.~58, 2010.
+\bibitem{ruckig} L.~Berscheid and T.~Kr\"oger, ``Jerk-limited real-time trajectory generation with arbitrary target states,'' \emph{Robotics: Science and Systems}, 2021.
+\bibitem{plcopen} PLCopen, \emph{Technical Specification: Function Blocks for Motion Control, Part 1}.
+\end{thebibliography}
+
+\end{document}

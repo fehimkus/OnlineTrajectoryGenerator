@@ -327,9 +327,9 @@ static TrajectoryStep ScanStep(const MotionState *state, const MotionLimits *lim
     double jerk_hi = jerk_top;
     int feasible = 0;
 
-    for (int i = 0; i < BISECTION_STEPS; i++)
+    for (int i = 0; i <= BISECTION_STEPS; i++)      // one extra pass: the first tests the bottom itself
     {
-        const double jerk_try = (0.5 * (jerk_lo + jerk_hi));
+        const double jerk_try = (i == 0) ? jerk_lo : (0.5 * (jerk_lo + jerk_hi));      // on the boundary the hardest stop is the only jerk that holds, and a bisection never reaches it
         const double acc_end = acc_dir + (jerk_try * deltaTime);
         const double vel_end = vel_base + (0.5 * jerk_try * deltaTime * deltaTime);
         const double pos_end = pos_base + ((1.0 / 6.0) * jerk_try * deltaTime * deltaTime * deltaTime);
@@ -344,7 +344,23 @@ static TrajectoryStep ScanStep(const MotionState *state, const MotionLimits *lim
             if (has_target)     // there is a target to stop on
             {
                 const double diff_end = diff_pos - pos_end;     // distance still left to it after this scan
-                ok = ((diff_end >= 0.0) && (brake_end <= diff_end));
+                const double acc_turn_sq = (acc_end * acc_end) - (2.0 * jerk * (-vel_end));      // acceleration left when the velocity reaches zero, squared
+                double reach_end;       // furthest the stop gets towards the target, from pos_end
+
+                if (vel_end >= 0.0)     // running towards the target: the stop ends ahead, a turn after it only goes away
+                {
+                    reach_end = brake_end;
+                }
+                else if ((acc_end > 0.0) && (acc_turn_sq > 0.0))       // running away, braked too hard: turns round with an acceleration still on
+                {
+                    reach_end = (-brake_end) + CalcBrakeDistance(0.0, sqrt(acc_turn_sq), max_dec, jerk);      // back from the turn until the acceleration is null and braked
+                }
+                else        // running away, the stop ends behind with nothing left to turn it round
+                {
+                    reach_end = (-brake_end);
+                }
+
+                ok = ((diff_end >= 0.0) && (reach_end <= diff_end));
             }
 
             if (ok && limits_on)        // where it would come to rest, signed and back in world coordinates

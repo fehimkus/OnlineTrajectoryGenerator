@@ -80,7 +80,7 @@ int main(void)
                     SCENARIO[sc], rules.jerk_over, rules.acc_over, rules.acc_slow_return, rules.scans);
         if (unsettled > 0)
         {
-            TEST_INFO("%-40s %d of 250 moves not settled in time (known: signed stop displacement, or a forced overshoot still on its way back)",
+            TEST_INFO("%-40s %d of 250 moves not settled in time (a forced overshoot still on its way back, or not traced yet)",
                       SCENARIO[sc], unsettled);
         }
     }
