@@ -1,0 +1,62 @@
+21738 21739 5.7219583771029599e-06 velocity lowered | mm past the target
+21739 21739 0 velocity lowered jerk | x param
+21739 21739 0 velocity lowered acceleration | x param
+21739 21739 0 velocity lowered velocity | x param
+21739 21739 0 velocity lowered kinematics | rel
+21739 21739 0 velocity lowered status | scans
+21739 21739 0 velocity lowered | 
+21703 21739 0.0075415513928353897 velocity raised | mm past the target
+21739 21739 0 velocity raised jerk | x param
+21739 21739 0 velocity raised acceleration | x param
+21739 21739 0 velocity raised velocity | x param
+21739 21739 0 velocity raised kinematics | rel
+21739 21739 0 velocity raised status | scans
+21739 21739 0 velocity raised | 
+21729 21739 0.0030912509919676593 acceleration lowered while accelerating | mm past the target
+21739 21739 0 acceleration lowered while accelerating jerk | x param
+21739 21739 0 acceleration lowered while accelerating acceleration | x param
+21739 21739 0 acceleration lowered while accelerating velocity | x param
+21739 21739 0 acceleration lowered while accelerating kinematics | rel
+21739 21739 0 acceleration lowered while accelerating status | scans
+21739 21739 0 acceleration lowered while accelerating | 
+21737 21739 0.00066380242785489822 deceleration lowered while braking | mm past the target
+21739 21739 0 deceleration lowered while braking jerk | x param
+21739 21739 0 deceleration lowered while braking acceleration | x param
+21739 21739 0 deceleration lowered while braking velocity | x param
+21739 21739 0 deceleration lowered while braking kinematics | rel
+21739 21739 0 deceleration lowered while braking status | scans
+21739 21739 0 deceleration lowered while braking | 
+21729 21739 0.00022964436937277243 jerk lowered | mm past the target
+21739 21739 0 jerk lowered jerk | x param
+21739 21739 0 jerk lowered acceleration | x param
+21730 21739 0.0078699609627603806 jerk lowered velocity | x param
+21739 21739 0 jerk lowered kinematics | rel
+21739 21739 0 jerk lowered status | scans
+21739 21739 0 jerk lowered | 
+21731 21739 0.0011124286678272255 jerk raised | mm past the target
+21739 21739 0 jerk raised jerk | x param
+21739 21739 0 jerk raised acceleration | x param
+21739 21739 0 jerk raised velocity | x param
+21739 21739 0 jerk raised kinematics | rel
+21739 21739 0 jerk raised status | scans
+21739 21739 0 jerk raised | 
+20609 21739 15.864817305520464 all four redrawn | mm past the target
+21739 21739 0 all four redrawn jerk | x param
+21739 21739 0 all four redrawn acceleration | x param
+21735 21739 0.0018968263983669686 all four redrawn velocity | x param
+21739 21739 0 all four redrawn kinematics | rel
+21739 21739 0 all four redrawn status | scans
+20006 21739 0 all four redrawn | 
+21417 21739 49284.008412112329 three random changes per move | mm past the target
+21739 21739 0 three random changes per move jerk | x param
+21739 21739 0 three random changes per move acceleration | x param
+21731 21739 0.0091030302182451006 three random changes per move velocity | x param
+21739 21739 0 three random changes per move kinematics | rel
+21739 21739 0 three random changes per move status | scans
+20054 21739 0 three random changes per move | 
+26087 26087 0 velocity mode, MaxVelocity cut and raised | mm/s
+26087 26087 0 velocity mode, MaxVelocity cut and raised jerk | x param
+26087 26087 0 velocity mode, MaxVelocity cut and raised acceleration | x param
+26087 26087 0 velocity mode, MaxVelocity cut and raised velocity | x param
+26087 26087 0 velocity mode, MaxVelocity cut and raised kinematics | rel
+26087 26087 0 velocity mode, MaxVelocity cut and raised status | scans

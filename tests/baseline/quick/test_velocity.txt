@@ -1,0 +1,42 @@
+143 143 0 same sign, 1 ms: | mm/s or of the time
+143 143 0 same sign, 1 ms: jerk | x param
+143 143 0 same sign, 1 ms: acceleration | x param
+143 143 0 same sign, 1 ms: velocity | x param
+143 143 0 same sign, 1 ms: kinematics | rel
+143 143 0 same sign, 1 ms: status | scans
+143 143 0 same sign, 0.1 ms: | mm/s or of the time
+143 143 0 same sign, 0.1 ms: jerk | x param
+143 143 0 same sign, 0.1 ms: acceleration | x param
+143 143 0 same sign, 0.1 ms: velocity | x param
+143 143 0 same sign, 0.1 ms: kinematics | rel
+143 143 0 same sign, 0.1 ms: status | scans
+143 143 0 crossing zero, 1 ms: | mm/s or of the time
+143 143 0 crossing zero, 1 ms: jerk | x param
+143 143 0 crossing zero, 1 ms: acceleration | x param
+143 143 0 crossing zero, 1 ms: velocity | x param
+143 143 0 crossing zero, 1 ms: kinematics | rel
+143 143 0 crossing zero, 1 ms: status | scans
+190 190 0 any start, acceleration on, 1 ms: | mm/s
+190 190 0 any start, acceleration on, 1 ms: jerk | x param
+190 190 0 any start, acceleration on, 1 ms: acceleration | x param
+190 190 0 any start, acceleration on, 1 ms: velocity | x param
+190 190 0 any start, acceleration on, 1 ms: kinematics | rel
+190 190 0 any start, acceleration on, 1 ms: status | scans
+190 190 0 new command mid-change, 1 ms: | mm/s
+190 190 0 new command mid-change, 1 ms: jerk | x param
+190 190 0 new command mid-change, 1 ms: acceleration | x param
+190 190 0 new command mid-change, 1 ms: velocity | x param
+190 190 0 new command mid-change, 1 ms: kinematics | rel
+190 190 0 new command mid-change, 1 ms: status | scans
+95 95 0 jitter 0.5 .. 1.5 ms: | mm/s
+95 95 0 jitter 0.5 .. 1.5 ms: jerk | x param
+95 95 0 jitter 0.5 .. 1.5 ms: acceleration | x param
+95 95 0 jitter 0.5 .. 1.5 ms: velocity | x param
+95 95 0 jitter 0.5 .. 1.5 ms: kinematics | rel
+95 95 0 jitter 0.5 .. 1.5 ms: status | scans
+95 95 0 jitter 0.1 .. 3 ms: | mm/s
+95 95 0 jitter 0.1 .. 3 ms: jerk | x param
+95 95 0 jitter 0.1 .. 3 ms: acceleration | x param
+95 95 0 jitter 0.1 .. 3 ms: velocity | x param
+95 95 0 jitter 0.1 .. 3 ms: kinematics | rel
+95 95 0 jitter 0.1 .. 3 ms: status | scans

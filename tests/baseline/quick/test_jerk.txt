@@ -1,0 +1,42 @@
+83 83 0 plain, Jerk up | mm past target or limit
+80 83 64.380092808846371 plain, Jerk down | mm past target or limit
+166 166 0 plain: jerk | x param
+166 166 0 plain: acceleration | x param
+166 166 0 plain: velocity | x param
+166 166 0 plain: kinematics | rel
+166 166 0 plain: status | scans
+83 83 0 limits, Jerk up | mm past target or limit
+81 83 20.662832928565223 limits, Jerk down | mm past target or limit
+166 166 0 limits: jerk | x param
+166 166 0 limits: acceleration | x param
+166 166 0 limits: velocity | x param
+166 166 0 limits: kinematics | rel
+166 166 0 limits: status | scans
+83 83 0 limits+commands, Jerk up | mm past target or limit
+81 83 4.9685674428416498 limits+commands, Jerk down | mm past target or limit
+166 166 0 limits+commands: jerk | x param
+166 166 0 limits+commands: acceleration | x param
+165 166 0.0055386729977318083 limits+commands: velocity | x param
+166 166 0 limits+commands: kinematics | rel
+166 166 0 limits+commands: status | scans
+83 83 0 jog, Jerk up | mm past target or limit
+83 83 0 jog, Jerk down | mm past target or limit
+166 166 0 jog: jerk | x param
+166 166 0 jog: acceleration | x param
+166 166 0 jog: velocity | x param
+166 166 0 jog: kinematics | rel
+166 166 0 jog: status | scans
+83 83 0 moving limits, Jerk up | mm past target or limit
+78 83 254.40362931132992 moving limits, Jerk down | mm past target or limit
+166 166 0 moving limits: jerk | x param
+166 166 0 moving limits: acceleration | x param
+166 166 0 moving limits: velocity | x param
+166 166 0 moving limits: kinematics | rel
+166 166 0 moving limits: status | scans
+83 83 0 velocity, Jerk up | mm/s past the command
+83 83 0 velocity, Jerk down | mm/s past the command
+166 166 0 velocity: jerk | x param
+166 166 0 velocity: acceleration | x param
+166 166 0 velocity: velocity | x param
+166 166 0 velocity: kinematics | rel
+166 166 0 velocity: status | scans

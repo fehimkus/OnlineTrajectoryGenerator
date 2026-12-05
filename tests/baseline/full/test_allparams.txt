@@ -1,0 +1,36 @@
+33207 33333 0 plain, all four random | mm past target or limit
+33333 33333 0 plain: jerk | x param
+33333 33333 0 plain: acceleration | x param
+33213 33333 3.8812848726290285 plain: velocity | x param
+33333 33333 0 plain: kinematics | rel
+33333 33333 0 plain: status | scans
+33167 33333 0 limits, all four random | mm past target or limit
+33333 33333 0 limits: jerk | x param
+33333 33333 0 limits: acceleration | x param
+33172 33333 1122.5274296842224 limits: velocity | x param
+33333 33333 0 limits: kinematics | rel
+33333 33333 0 limits: status | scans
+33127 33333 0 limits+commands, all four random | mm past target or limit
+33333 33333 0 limits+commands: jerk | x param
+33333 33333 0 limits+commands: acceleration | x param
+33137 33333 111.47541531738362 limits+commands: velocity | x param
+33333 33333 0 limits+commands: kinematics | rel
+33333 33333 0 limits+commands: status | scans
+33266 33333 0 jog, all four random | mm past target or limit
+33333 33333 0 jog: jerk | x param
+33333 33333 0 jog: acceleration | x param
+33273 33333 5.8575107769134203 jog: velocity | x param
+33333 33333 0 jog: kinematics | rel
+33333 33333 0 jog: status | scans
+32914 33333 0 moving limits, all four random | mm past target or limit
+33333 33333 0 moving limits: jerk | x param
+33333 33333 0 moving limits: acceleration | x param
+32914 33333 10.161226243947942 moving limits: velocity | x param
+33333 33333 0 moving limits: kinematics | rel
+33333 33333 0 moving limits: status | scans
+33325 33333 0 velocity, all four random | mm/s past the command
+33333 33333 0 velocity: jerk | x param
+33333 33333 0 velocity: acceleration | x param
+33333 33333 0 velocity: velocity | x param
+33333 33333 0 velocity: kinematics | rel
+33333 33333 0 velocity: status | scans

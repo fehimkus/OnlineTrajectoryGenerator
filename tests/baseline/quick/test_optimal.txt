@@ -1,0 +1,24 @@
+182 182 0 slow axes, 1 ms: | of the shortest time
+182 182 0 slow axes, 1 ms: jerk | x param
+182 182 0 slow axes, 1 ms: acceleration | x param
+182 182 0 slow axes, 1 ms: velocity | x param
+182 182 0 slow axes, 1 ms: kinematics | rel
+182 182 0 slow axes, 1 ms: status | scans
+364 364 0 ordinary axes, 1 ms: | of the shortest time
+364 364 0 ordinary axes, 1 ms: jerk | x param
+364 364 0 ordinary axes, 1 ms: acceleration | x param
+364 364 0 ordinary axes, 1 ms: velocity | x param
+364 364 0 ordinary axes, 1 ms: kinematics | rel
+364 364 0 ordinary axes, 1 ms: status | scans
+91 91 0 ordinary axes, 0.1 ms: | of the shortest time
+91 91 0 ordinary axes, 0.1 ms: jerk | x param
+91 91 0 ordinary axes, 0.1 ms: acceleration | x param
+91 91 0 ordinary axes, 0.1 ms: velocity | x param
+91 91 0 ordinary axes, 0.1 ms: kinematics | rel
+91 91 0 ordinary axes, 0.1 ms: status | scans
+364 364 0 everything, ramps to 2 ms, 1 ms: | of the shortest time
+364 364 0 everything, ramps to 2 ms, 1 ms: jerk | x param
+364 364 0 everything, ramps to 2 ms, 1 ms: acceleration | x param
+364 364 0 everything, ramps to 2 ms, 1 ms: velocity | x param
+364 364 0 everything, ramps to 2 ms, 1 ms: kinematics | rel
+364 364 0 everything, ramps to 2 ms, 1 ms: status | scans

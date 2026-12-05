@@ -1,0 +1,36 @@
+322 322 0 behind: past a limit | mm
+322 322 0 behind: in position | 
+322 322 0 behind: end | 
+230 230 0 behind: still | flips
+322 322 0 behind: jerk | x param
+322 322 0 behind: acceleration | x param
+322 322 0 behind: velocity | x param
+322 322 0 behind: kinematics | rel
+322 322 0 behind: status | scans
+224 224 0 jog: past a limit | mm
+224 224 0 jog: in position | 
+223 224 0 jog: end | 
+160 160 0 jog: still | flips
+224 224 0 jog: jerk | x param
+224 224 0 jog: acceleration | x param
+224 224 0 jog: velocity | x param
+224 224 0 jog: kinematics | rel
+224 224 0 jog: status | scans
+232 232 0 turn: past a limit | mm
+232 232 0 turn: in position | 
+232 232 0 turn: end | 
+232 232 0 turn: still | flips
+232 232 0 turn: jerk | x param
+232 232 0 turn: acceleration | x param
+232 232 0 turn: velocity | x param
+232 232 0 turn: kinematics | rel
+232 232 0 turn: status | scans
+232 232 0 ahead: past a limit | mm
+232 232 0 ahead: in position | 
+232 232 0 ahead: end | 
+232 232 0 ahead: still | flips
+232 232 0 ahead: jerk | x param
+232 232 0 ahead: acceleration | x param
+232 232 0 ahead: velocity | x param
+232 232 0 ahead: kinematics | rel
+232 232 0 ahead: status | scans

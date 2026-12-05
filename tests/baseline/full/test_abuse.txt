@@ -1,0 +1,63 @@
+40000 40000 0 ordinary | 
+38672 40000 129.70525659482649 ordinary | mm
+20000 20000 0 ordinary: jerk | x param
+20000 20000 0 ordinary: acceleration | x param
+19999 20000 0.00030007949176691362 ordinary: velocity | x param
+20000 20000 0 ordinary: kinematics | rel
+20000 20000 0 ordinary: status | scans
+40000 40000 0 accelerates hard, brakes soft | 
+30910 40000 98.969142122276992 accelerates hard, brakes soft | mm
+20000 20000 0 accelerates hard, brakes soft: jerk | x param
+20000 20000 0 accelerates hard, brakes soft: acceleration | x param
+20000 20000 0 accelerates hard, brakes soft: velocity | x param
+20000 20000 0 accelerates hard, brakes soft: kinematics | rel
+20000 20000 0 accelerates hard, brakes soft: status | scans
+40000 40000 0 accelerates soft, brakes hard | 
+39483 40000 20.132539609909543 accelerates soft, brakes hard | mm
+20000 20000 0 accelerates soft, brakes hard: jerk | x param
+20000 20000 0 accelerates soft, brakes hard: acceleration | x param
+20000 20000 0 accelerates soft, brakes hard: velocity | x param
+20000 20000 0 accelerates soft, brakes hard: kinematics | rel
+20000 20000 0 accelerates soft, brakes hard: status | scans
+40000 40000 0 slow, long ramps | 
+39975 40000 2172.9309899526365 slow, long ramps | mm
+20000 20000 0 slow, long ramps: jerk | x param
+20000 20000 0 slow, long ramps: acceleration | x param
+19994 20000 0.0011085326443582844 slow, long ramps: velocity | x param
+20000 20000 0 slow, long ramps: kinematics | rel
+20000 20000 0 slow, long ramps: status | scans
+40000 40000 0 fast, 10-scan jerk ramp | 
+38008 40000 88.907269239513653 fast, 10-scan jerk ramp | mm
+20000 20000 0 fast, 10-scan jerk ramp: jerk | x param
+20000 20000 0 fast, 10-scan jerk ramp: acceleration | x param
+19998 20000 0.0046691179181239661 fast, 10-scan jerk ramp: velocity | x param
+20000 20000 0 fast, 10-scan jerk ramp: kinematics | rel
+20000 20000 0 fast, 10-scan jerk ramp: status | scans
+49998 50000 0 random axes, MaxVelocity 0.1 .. 1 | 
+49617 50000 1.3074914940394036 random axes, MaxVelocity 0.1 .. 1 | mm
+25000 25000 0 random axes, MaxVelocity 0.1 .. 1: jerk | x param
+25000 25000 0 random axes, MaxVelocity 0.1 .. 1: acceleration | x param
+24970 25000 0.38533987416904836 random axes, MaxVelocity 0.1 .. 1: velocity | x param
+25000 25000 0 random axes, MaxVelocity 0.1 .. 1: kinematics | rel
+25000 25000 0 random axes, MaxVelocity 0.1 .. 1: status | scans
+49995 50000 0 random axes, MaxVelocity 1 .. 10 | 
+47445 50000 2.2701991677055444 random axes, MaxVelocity 1 .. 10 | mm
+25000 25000 0 random axes, MaxVelocity 1 .. 10: jerk | x param
+25000 25000 0 random axes, MaxVelocity 1 .. 10: acceleration | x param
+24988 25000 0.027016432173880611 random axes, MaxVelocity 1 .. 10: velocity | x param
+25000 25000 0 random axes, MaxVelocity 1 .. 10: kinematics | rel
+25000 25000 0 random axes, MaxVelocity 1 .. 10: status | scans
+49994 50000 0 random axes, MaxVelocity 10 .. 100 | 
+45537 50000 165.69573267040352 random axes, MaxVelocity 10 .. 100 | mm
+25000 25000 0 random axes, MaxVelocity 10 .. 100: jerk | x param
+25000 25000 0 random axes, MaxVelocity 10 .. 100: acceleration | x param
+24997 25000 0.058132543617022137 random axes, MaxVelocity 10 .. 100: velocity | x param
+25000 25000 0 random axes, MaxVelocity 10 .. 100: kinematics | rel
+25000 25000 0 random axes, MaxVelocity 10 .. 100: status | scans
+49998 50000 0 random axes, MaxVelocity 100 .. 1000 | 
+45137 50000 3140.6569682926583 random axes, MaxVelocity 100 .. 1000 | mm
+25000 25000 0 random axes, MaxVelocity 100 .. 1000: jerk | x param
+25000 25000 0 random axes, MaxVelocity 100 .. 1000: acceleration | x param
+25000 25000 0 random axes, MaxVelocity 100 .. 1000: velocity | x param
+25000 25000 0 random axes, MaxVelocity 100 .. 1000: kinematics | rel
+25000 25000 0 random axes, MaxVelocity 100 .. 1000: status | scans

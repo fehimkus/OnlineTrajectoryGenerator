@@ -1,0 +1,24 @@
+59 59 0 scaling 1 ms -> 0.1 ms | of the 1 ms overshoot
+400 400 0 scaling, the 1 ms moves: jerk | x param
+400 400 0 scaling, the 1 ms moves: acceleration | x param
+400 400 0 scaling, the 1 ms moves: velocity | x param
+400 400 0 scaling, the 1 ms moves: kinematics | rel
+400 400 0 scaling, the 1 ms moves: status | scans
+198 200 0.0025488364128487409 jitter 0.5 .. 1.5 ms: | mm
+200 200 0 jitter 0.5 .. 1.5 ms: jerk | x param
+200 200 0 jitter 0.5 .. 1.5 ms: acceleration | x param
+200 200 0 jitter 0.5 .. 1.5 ms: velocity | x param
+200 200 0 jitter 0.5 .. 1.5 ms: kinematics | rel
+200 200 0 jitter 0.5 .. 1.5 ms: status | scans
+199 200 0.00082833481682495372 jitter 0.1 .. 3 ms: | mm
+200 200 0 jitter 0.1 .. 3 ms: jerk | x param
+200 200 0 jitter 0.1 .. 3 ms: acceleration | x param
+200 200 0 jitter 0.1 .. 3 ms: velocity | x param
+200 200 0 jitter 0.1 .. 3 ms: kinematics | rel
+200 200 0 jitter 0.1 .. 3 ms: status | scans
+195 200 0.0053228551611132205 steps 1 -> 4 -> 0.25 -> 1 ms: | mm
+200 200 0 steps 1 -> 4 -> 0.25 -> 1 ms: jerk | x param
+200 200 0 steps 1 -> 4 -> 0.25 -> 1 ms: acceleration | x param
+200 200 0 steps 1 -> 4 -> 0.25 -> 1 ms: velocity | x param
+200 200 0 steps 1 -> 4 -> 0.25 -> 1 ms: kinematics | rel
+200 200 0 steps 1 -> 4 -> 0.25 -> 1 ms: status | scans

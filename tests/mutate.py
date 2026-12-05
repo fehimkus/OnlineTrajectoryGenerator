@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 # mutation testing: the tests are only as good as the bugs they catch. each mutation below puts a
-# bug back into a copy of the core - most of them bugs this repo really had - builds the tests
-# against it and runs test_all. caught: test_all reports a regression or a new failure (exit 2);
-# survived: it does not, and the tests have a blind spot there. the copy lives in build-mutate,
-# the source tree is never touched. ~40 s per mutation; `mutate.py 3 7` runs only those.
+# bug back into a copy of the core - most of them bugs this repo really had, the last ones bugs the
+# per-scan contract checks are there for - builds the tests against it and runs quick_test. caught:
+# quick_test reports a regression or a new failure (exit code bit 2); survived: it does not, and the tests
+# have a blind spot there. the copy lives in build-mutate, the source tree is never touched. ~30 s
+# per mutation; `mutate.py 3 7` runs only those.
 # exits 1 when a mutation survives, is stale (its code is not there any more) or does not build:
-# all three mean the check no longer checks what it says. runs in CI (.github/workflows), not by hand
+# all three mean the check no longer checks what it says. a GitHub Actions workflow runs it, started by hand
 # dropped: '>=' in the fallback's first branch - since a jog with limits is a move to the limit,
 # both branches pick the same jerk at that tie, so it no longer changes anything (it survived)
 import os, shutil, subprocess, sys
@@ -46,6 +47,23 @@ MUTATIONS = [
      "        if (may_park)\n", "        if (0)\n"),
     ("a jog with limits is no move to the limit",
      "        if (limits_on)\n        {\n            const int beyond_pos", "        if (0)\n        {\n            const int beyond_pos"),
+    ("a jog standing at its limit is not parked: it hunts there, the jerk turning every scan",
+     "                jog_to_limit = (vel_cmd != 0.0);", "                jog_to_limit = 0;"),
+    # the contract: what a scan hands back, checked on every scan of every test
+    ("the position does not follow the jerk handed out (its jerk term off by 1e-6)",
+     "((1.0 / 6.0) * jerk_cmd * dt * dt * dt)));", "((1.0 / 6.0) * jerk_cmd * dt * dt * dt * 1.000001)));"),
+    ("the jerk handed out is not the one integrated",
+     "    step.Jerk = f->dir * jerk_cmd;", "    step.Jerk = f->dir * jerk_cmd * 0.999;"),
+    ("BrakeDistance handed out on the jerk parameter, not on J_applicable",
+     "    step.BrakeDistance = brake_distance;\n    step.Warnings |= warnings;",
+     "    step.BrakeDistance = CalcBrakeDistance(state->Velocity, state->Acceleration, max_dec, limits->Jerk);\n    step.Warnings |= warnings;"),
+    ("a frozen scan does not carry LastValidJerkApplicable on",
+     "    step.State.LastValidJerkApplicable = frozen ? state->LastValidJerkApplicable : step.State.JerkApplicable;",
+     "    step.State.LastValidJerkApplicable = step.State.JerkApplicable;"),
+    ("OUTSIDE_LIMIT reported without the window",
+     "            if (frame.breach_now > limits->InPositionWindow)", "            if (frame.breach_now > 0.0)"),
+    ("the at-velocity park moves on the velocity it had, not the command it parks on",
+     "            step.State.Position = state->Position + (vel_cmd * deltaTime);", "            step.State.Position = state->Position + (state->Velocity * deltaTime);"),
 ]
 
 
@@ -73,14 +91,14 @@ def main():
         open(os.path.join(tree, "src", "TrajectoryGenerator.c"), "w").write(src.replace(old, new))
         b = run(["cmake", "-B", "build", "-S", "."], tree)
         if b.returncode == 0:
-            b = run(["cmake", "--build", "build", "-j", "--target", "test_all"], tree)
+            b = run(["cmake", "--build", "build", "-j", "--target", "quick_test"], tree)
         if b.returncode != 0:
             print(f"  [{k:2}] NO BUILD {name}")
             broken += 1
             continue
-        r = run([os.path.join(tree, "build", "tests", "test_all")], tree)
+        r = run([os.path.join(tree, "build", "tests", "quick_test")], tree)
         summary = [l for l in r.stdout.splitlines() if "REGRESSION" in l]
-        if r.returncode >= 2:
+        if r.returncode > 0 and (r.returncode & 2):     # bit 2: a regression; bit 4 (an emergency) alone is no proof, the core may have one already
             caught += 1
             print(f"  [{k:2}] caught   {name}: {len(summary)} test(s) flag it")
         else:

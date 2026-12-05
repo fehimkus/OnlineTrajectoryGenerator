@@ -1,0 +1,42 @@
+7132933 7132933 0 ordinary: target | mm
+33333 33333 0 ordinary: park | mm
+7132933 7132933 0 ordinary: jerk | x param
+7132933 7132933 0 ordinary: acceleration | x param
+7132933 7132933 0 ordinary: velocity | x param
+7132933 7132933 0 ordinary: kinematics | rel
+7132933 7132933 0 ordinary: status | scans
+7106999 7106999 0 accelerates hard, brakes soft: target | mm
+33333 33333 0 accelerates hard, brakes soft: park | mm
+7106999 7106999 0 accelerates hard, brakes soft: jerk | x param
+7106999 7106999 0 accelerates hard, brakes soft: acceleration | x param
+7106999 7106999 0 accelerates hard, brakes soft: velocity | x param
+7106999 7106999 0 accelerates hard, brakes soft: kinematics | rel
+7106999 7106999 0 accelerates hard, brakes soft: status | scans
+7182777 7182777 0 accelerates soft, brakes hard: target | mm
+33333 33333 0 accelerates soft, brakes hard: park | mm
+7182777 7182777 0 accelerates soft, brakes hard: jerk | x param
+7182777 7182777 0 accelerates soft, brakes hard: acceleration | x param
+7182777 7182777 0 accelerates soft, brakes hard: velocity | x param
+7182777 7182777 0 accelerates soft, brakes hard: kinematics | rel
+7182777 7182777 0 accelerates soft, brakes hard: status | scans
+7126997 7126997 0 slow, long ramps: target | mm
+33333 33333 0 slow, long ramps: park | mm
+7126997 7126997 0 slow, long ramps: jerk | x param
+7126997 7126997 0 slow, long ramps: acceleration | x param
+7126997 7126997 0 slow, long ramps: velocity | x param
+7126997 7126997 0 slow, long ramps: kinematics | rel
+7126997 7126997 0 slow, long ramps: status | scans
+7135432 7135432 0 fast, 10-scan jerk ramp: target | mm
+33333 33333 0 fast, 10-scan jerk ramp: park | mm
+7135432 7135432 0 fast, 10-scan jerk ramp: jerk | x param
+7135432 7135432 0 fast, 10-scan jerk ramp: acceleration | x param
+7135432 7135432 0 fast, 10-scan jerk ramp: velocity | x param
+7135432 7135432 0 fast, 10-scan jerk ramp: kinematics | rel
+7135432 7135432 0 fast, 10-scan jerk ramp: status | scans
+7134449 7134449 0 random axes: target | mm
+33333 33333 0 random axes: park | mm
+7134449 7134449 0 random axes: jerk | x param
+7134449 7134449 0 random axes: acceleration | x param
+7134449 7134449 0 random axes: velocity | x param
+7134449 7134449 0 random axes: kinematics | rel
+7134449 7134449 0 random axes: status | scans

@@ -1,0 +1,42 @@
+83 83 0 plain, MaxDeceleration up | mm past target or limit
+83 83 0 plain, MaxDeceleration down | mm past target or limit
+166 166 0 plain: jerk | x param
+166 166 0 plain: acceleration | x param
+166 166 0 plain: velocity | x param
+166 166 0 plain: kinematics | rel
+166 166 0 plain: status | scans
+83 83 0 limits, MaxDeceleration up | mm past target or limit
+83 83 0 limits, MaxDeceleration down | mm past target or limit
+166 166 0 limits: jerk | x param
+166 166 0 limits: acceleration | x param
+166 166 0 limits: velocity | x param
+166 166 0 limits: kinematics | rel
+166 166 0 limits: status | scans
+83 83 0 limits+commands, MaxDeceleration up | mm past target or limit
+83 83 0 limits+commands, MaxDeceleration down | mm past target or limit
+166 166 0 limits+commands: jerk | x param
+166 166 0 limits+commands: acceleration | x param
+166 166 0 limits+commands: velocity | x param
+166 166 0 limits+commands: kinematics | rel
+166 166 0 limits+commands: status | scans
+83 83 0 jog, MaxDeceleration up | mm past target or limit
+83 83 0 jog, MaxDeceleration down | mm past target or limit
+166 166 0 jog: jerk | x param
+166 166 0 jog: acceleration | x param
+166 166 0 jog: velocity | x param
+166 166 0 jog: kinematics | rel
+166 166 0 jog: status | scans
+83 83 0 moving limits, MaxDeceleration up | mm past target or limit
+83 83 0 moving limits, MaxDeceleration down | mm past target or limit
+166 166 0 moving limits: jerk | x param
+166 166 0 moving limits: acceleration | x param
+166 166 0 moving limits: velocity | x param
+166 166 0 moving limits: kinematics | rel
+166 166 0 moving limits: status | scans
+83 83 0 velocity, MaxDeceleration up | mm/s past the command
+83 83 0 velocity, MaxDeceleration down | mm/s past the command
+166 166 0 velocity: jerk | x param
+166 166 0 velocity: acceleration | x param
+166 166 0 velocity: velocity | x param
+166 166 0 velocity: kinematics | rel
+166 166 0 velocity: status | scans

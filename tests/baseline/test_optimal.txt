@@ -1,4 +1,0 @@
-300 300 0 slow axes, 1 ms: | of the shortest time
-600 600 0 ordinary axes, 1 ms: | of the shortest time
-150 150 0 ordinary axes, 0.1 ms: | of the shortest time
-600 600 0 everything, ramps to 2 ms, 1 ms: | of the shortest time

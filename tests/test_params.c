@@ -14,22 +14,25 @@ static void Redraw(MotionLimits *p)
     p->NegativeLimit = neg; p->PositiveLimit = pos; p->InPositionWindow = win;
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
-    TestBegin("test_params");
-    printf("motion parameters changed mid-move (1 ms)\n");
+    TestBegin("test_params", argc, argv);
+    TestTitle("motion parameters changed mid-move (1 ms)");
     const double dt = 1e-3;
+    const double weights = (8.0 * 250.0) + 300.0;
 
     for (int sc = 0; sc < 8; sc++)
     {
-        TestSeed(1000 + (uint64_t)sc);
+        if (!TestPart()) continue;
         TestRate moves = { 0 };
         TestRate settle = { 0 };
         TestRuleRates rules = { 0 };
         TestRules total = { 0 };
 
-        for (int i = 0; i < 250; i++)
+        const long n_cases = TestShare(250.0, weights);
+        for (long i = 0; i < n_cases; i++)
         {
+            if (!TestCase(0, i)) continue;
             MotionLimits p;
             TestRandomParameters(&p, 0.05, 3.0, 0.03, 2.0);
             TestWindowFor(&p, dt);
@@ -73,20 +76,17 @@ int main(void)
                     }
                     TestWindowFor(&p, dt);
                     short_ramp = short_ramp || ((fmin(p.MaxAcceleration, p.MaxDeceleration) / (p.Jerk * dt)) < 20.0);
-                    allowed = fmax(allowed, TestStopReach(&st, &p, cmd.Target) - (cmd.Target - st.Position));       // past the target the hardest stop already goes
+                    allowed = fmax(allowed, TestStopPast(&st, &p, cmd.Target, -1.0));       // past the target the hardest stop already goes (approached from below)
                 }
 
-                const MotionState s0 = st;
-                const TrajectoryStep step = GenerateTrajectory(&st, &p, &cmd, dt);
-                st = step.State;
-                TestCheckScan(&mr, &p, s0, &step, dt);
-                if (!isfinite(st.Position) || !isfinite(st.Velocity) || !isfinite(st.Acceleration)) { nan = 1; break; }
+                const TrajectoryStep step = TestStep(&mr, &st, &p, &cmd, dt);
+                if (!TestStateFinite(&st)) { nan = 1; break; }
                 past = fmax(past, st.Position - cmd.Target);
                 settled = step.InPosition;
             }
 
             const int rules_ok = TestRulesJudge(&rules, &mr);
-            const double free_over = past - allowed - p.InPositionWindow;      // overshoot no physics forced
+            const double free_over = past - allowed - TestPastTol(&p);      // overshoot no physics forced
             const int over_bad = (free_over > 0.0) && !short_ramp;
             const int passed = rules_ok && !nan && !over_bad;
             if (nan) rules.nan_runs++;
@@ -95,10 +95,9 @@ int main(void)
             TestRateRun(&moves, passed, over_bad ? free_over : 0.0);
             TestRateRun(&settle, settled, 0.0);
             TestRulesAdd(&total, &mr);
-            if (!passed && TestRateShow(&moves))
+            if (!passed)
             {
-                printf("        %s, move %d: v %.4g a %.4g d %.4g j %.4g (after the change) | rules %s, NaN %d, past the target %.4g mm (forced %.4g)\n",
-                       SCENARIO[sc], i, p.MaxVelocity, p.MaxAcceleration, p.MaxDeceleration, p.Jerk, rules_ok ? "ok" : "broken", nan, past, allowed);
+                TestDetail(&moves, "%s: v %.4g a %.4g d %.4g j %.4g (after the change) | rules %s, NaN %d, past the target %.4g mm (forced %.4g)", SCENARIO[sc], p.MaxVelocity, p.MaxAcceleration, p.MaxDeceleration, p.Jerk, rules_ok ? "ok" : "broken", nan, past, allowed);
             }
         }
 
@@ -108,13 +107,15 @@ int main(void)
     }
 
     // velocity mode: MaxVelocity cut below the command, then raised above it again
+    if (TestPart())
     {
-        TestSeed(77);
         TestRate rate = { 0 };
         TestRuleRates rules = { 0 };
         TestRules total = { 0 };
-        for (int i = 0; i < 300; i++)
+        const long n_cases = TestShare(300.0, weights);
+        for (long i = 0; i < n_cases; i++)
         {
+            if (!TestCase(0, i)) continue;
             MotionLimits p;
             TestRandomParameters(&p, 0.05, 3.0, 0.03, 2.0);
             const MotionCommand cmd = { MOTION_COMMAND_VELOCITY, TestSign() * p.MaxVelocity * (0.5 + (0.5 * TestUniform())) };
@@ -130,10 +131,7 @@ int main(void)
             {
                 if (n == phase) p.MaxVelocity = cut;
                 if (n == (2 * phase)) p.MaxVelocity = 2.0 * fabs(cmd.Target);
-                const MotionState s0 = st;
-                const TrajectoryStep step = GenerateTrajectory(&st, &p, &cmd, dt);
-                st = step.State;
-                TestCheckScan(&mr, &p, s0, &step, dt);
+                TestStep(&mr, &st, &p, &cmd, dt);
                 const double want = ((n >= phase) && (n < (2 * phase))) ? copysign(cut, cmd.Target) : cmd.Target;
                 if ((n == (phase - 1)) || (n == ((2 * phase) - 1)) || (n == ((3 * phase) - 1)))
                 {
@@ -144,11 +142,11 @@ int main(void)
             TestRulesJudge(&rules, &mr);
             TestRulesAdd(&total, &mr);
             TestRateRun(&rate, hits == 3, miss);
-            if ((hits != 3) && TestRateShow(&rate)) printf("        velocity mode, move %d: missed one of the three speeds by %.3g mm/s\n", i, miss);
+            if ((hits != 3)) TestDetail(&rate, "velocity mode: missed one of the three speeds by %.3g mm/s", miss);
         }
         TestRateReport("velocity mode, MaxVelocity cut and raised", "moves", "landed exactly on all three speeds", "mm/s", &rate, 1);
         TestRuleRatesReport("velocity mode, MaxVelocity cut and raised", "moves", &rules, &total);
     }
 
-    return TestDone("test_params");
+    return TestDone();
 }

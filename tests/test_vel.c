@@ -3,7 +3,7 @@
 // see test_random.h
 #include "test_random.h"
 
-int main(void)
+int main(int argc, char **argv)
 {
-    return RandomParameterTest(P_VEL, 150, "test_vel");
+    return RandomParameterTest(P_VEL, "test_vel", argc, argv);
 }

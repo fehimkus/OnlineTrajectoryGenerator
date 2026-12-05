@@ -1,0 +1,62 @@
+109 109 0 velocity lowered | mm past the target
+109 109 0 velocity lowered jerk | x param
+109 109 0 velocity lowered acceleration | x param
+109 109 0 velocity lowered velocity | x param
+109 109 0 velocity lowered kinematics | rel
+109 109 0 velocity lowered status | scans
+109 109 0 velocity lowered | 
+108 109 0.0012232483365754887 velocity raised | mm past the target
+109 109 0 velocity raised jerk | x param
+109 109 0 velocity raised acceleration | x param
+109 109 0 velocity raised velocity | x param
+109 109 0 velocity raised kinematics | rel
+109 109 0 velocity raised status | scans
+109 109 0 velocity raised | 
+109 109 0 acceleration lowered while accelerating | mm past the target
+109 109 0 acceleration lowered while accelerating jerk | x param
+109 109 0 acceleration lowered while accelerating acceleration | x param
+109 109 0 acceleration lowered while accelerating velocity | x param
+109 109 0 acceleration lowered while accelerating kinematics | rel
+109 109 0 acceleration lowered while accelerating status | scans
+109 109 0 acceleration lowered while accelerating | 
+109 109 0 deceleration lowered while braking | mm past the target
+109 109 0 deceleration lowered while braking jerk | x param
+109 109 0 deceleration lowered while braking acceleration | x param
+109 109 0 deceleration lowered while braking velocity | x param
+109 109 0 deceleration lowered while braking kinematics | rel
+109 109 0 deceleration lowered while braking status | scans
+109 109 0 deceleration lowered while braking | 
+109 109 0 jerk lowered | mm past the target
+109 109 0 jerk lowered jerk | x param
+109 109 0 jerk lowered acceleration | x param
+109 109 0 jerk lowered velocity | x param
+109 109 0 jerk lowered kinematics | rel
+109 109 0 jerk lowered status | scans
+109 109 0 jerk lowered | 
+109 109 0 jerk raised | mm past the target
+109 109 0 jerk raised jerk | x param
+109 109 0 jerk raised acceleration | x param
+109 109 0 jerk raised velocity | x param
+109 109 0 jerk raised kinematics | rel
+109 109 0 jerk raised status | scans
+109 109 0 jerk raised | 
+103 109 0.020127986711688573 all four redrawn | mm past the target
+109 109 0 all four redrawn jerk | x param
+109 109 0 all four redrawn acceleration | x param
+109 109 0 all four redrawn velocity | x param
+109 109 0 all four redrawn kinematics | rel
+109 109 0 all four redrawn status | scans
+97 109 0 all four redrawn | 
+107 109 113.66171582411491 three random changes per move | mm past the target
+109 109 0 three random changes per move jerk | x param
+109 109 0 three random changes per move acceleration | x param
+109 109 0 three random changes per move velocity | x param
+109 109 0 three random changes per move kinematics | rel
+109 109 0 three random changes per move status | scans
+105 109 0 three random changes per move | 
+130 130 0 velocity mode, MaxVelocity cut and raised | mm/s
+130 130 0 velocity mode, MaxVelocity cut and raised jerk | x param
+130 130 0 velocity mode, MaxVelocity cut and raised acceleration | x param
+130 130 0 velocity mode, MaxVelocity cut and raised velocity | x param
+130 130 0 velocity mode, MaxVelocity cut and raised kinematics | rel
+130 130 0 velocity mode, MaxVelocity cut and raised status | scans

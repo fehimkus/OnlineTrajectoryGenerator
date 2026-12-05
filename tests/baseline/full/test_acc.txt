@@ -1,0 +1,42 @@
+16667 16667 0 plain, MaxAcceleration up | mm past target or limit
+16667 16667 0 plain, MaxAcceleration down | mm past target or limit
+33334 33334 0 plain: jerk | x param
+33334 33334 0 plain: acceleration | x param
+33334 33334 0 plain: velocity | x param
+33334 33334 0 plain: kinematics | rel
+33334 33334 0 plain: status | scans
+16667 16667 0 limits, MaxAcceleration up | mm past target or limit
+16667 16667 0 limits, MaxAcceleration down | mm past target or limit
+33334 33334 0 limits: jerk | x param
+33334 33334 0 limits: acceleration | x param
+33334 33334 0 limits: velocity | x param
+33334 33334 0 limits: kinematics | rel
+33334 33334 0 limits: status | scans
+16667 16667 0 limits+commands, MaxAcceleration up | mm past target or limit
+16667 16667 0 limits+commands, MaxAcceleration down | mm past target or limit
+33334 33334 0 limits+commands: jerk | x param
+33334 33334 0 limits+commands: acceleration | x param
+33334 33334 0 limits+commands: velocity | x param
+33334 33334 0 limits+commands: kinematics | rel
+33334 33334 0 limits+commands: status | scans
+16667 16667 0 jog, MaxAcceleration up | mm past target or limit
+16667 16667 0 jog, MaxAcceleration down | mm past target or limit
+33334 33334 0 jog: jerk | x param
+33334 33334 0 jog: acceleration | x param
+33334 33334 0 jog: velocity | x param
+33334 33334 0 jog: kinematics | rel
+33334 33334 0 jog: status | scans
+16667 16667 0 moving limits, MaxAcceleration up | mm past target or limit
+16667 16667 0 moving limits, MaxAcceleration down | mm past target or limit
+33334 33334 0 moving limits: jerk | x param
+33334 33334 0 moving limits: acceleration | x param
+33334 33334 0 moving limits: velocity | x param
+33334 33334 0 moving limits: kinematics | rel
+33334 33334 0 moving limits: status | scans
+16667 16667 0 velocity, MaxAcceleration up | mm/s past the command
+16667 16667 0 velocity, MaxAcceleration down | mm/s past the command
+33334 33334 0 velocity: jerk | x param
+33334 33334 0 velocity: acceleration | x param
+33334 33334 0 velocity: velocity | x param
+33334 33334 0 velocity: kinematics | rel
+33334 33334 0 velocity: status | scans

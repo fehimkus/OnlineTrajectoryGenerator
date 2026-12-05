@@ -24,7 +24,7 @@ typedef struct
 static double ref_x[MAX_SCANS];
 
 // runs the move from offset with every length times scale; with record set it keeps the positions
-static Track RunMove(const MotionLimits *base, double dist, double offset, double scale, double dt, int record, long ref_scans)
+static Track RunMove(const MotionLimits *base, double dist, double offset, double scale, double dt, int record, long ref_scans, long max_scans)
 {
     Track r = { -1, 0.0, 0.0, 0.0, 0, { 0 } };
     MotionLimits p = *base;
@@ -38,12 +38,9 @@ static Track RunMove(const MotionLimits *base, double dist, double offset, doubl
     MotionState st = { offset, 0.0, 0.0, 0.0 };
     TestNewMove(&r.rules);
 
-    for (long n = 0; n < MAX_SCANS; n++)
+    for (long n = 0; n < max_scans; n++)
     {
-        const MotionState s0 = st;
-        const TrajectoryStep step = GenerateTrajectory(&st, &p, &cmd, dt);
-        st = step.State;
-        TestCheckScan(&r.rules, &p, s0, &step, dt);
+        const TrajectoryStep step = TestStep(&r.rules, &st, &p, &cmd, dt);
         if (!isfinite(st.Position) || !isfinite(st.Velocity)) { r.nan = 1; break; }
         const double x = (st.Position - offset) / scale;
         if (record) ref_x[n] = x;
@@ -54,80 +51,120 @@ static Track RunMove(const MotionLimits *base, double dist, double offset, doubl
     return r;
 }
 
-int main(void)
+// the reference: the move at zero in mm, positions kept. 0 when it never parks (nothing to compare)
+static int Reference(MotionLimits *p, double *dist, Track *ref, double dt)
 {
-    TestBegin("test_scale");
-    printf("magnitudes: far from zero, and every length scaled\n");
+    TestRandomParameters(p, 0.05, 2.0, 0.03, 1.0);
+    TestWindowFor(p, dt);
+    TestVelocityWindowFor(p, dt);
+    *dist = TestSign() * TestLogUniform(1e-2, 20.0) * p->MaxVelocity;
+    *ref = RunMove(p, *dist, 0.0, 1.0, dt, 1, 0, MAX_SCANS);
+    return (ref->scans >= 0);
+}
+
+int main(int argc, char **argv)
+{
+    TestBegin("test_scale", argc, argv);
+    TestTitle("magnitudes: far from zero, and every length scaled");
     const double dt = 1e-3;
-    const double OFFSETS[] = { 1e3, -1e3, 1e6, -1e6, 1e9, -1e9 };
+    const double OFFSETS[3] = { 1e3, 1e6, 1e9 };
     const double SCALES[] = { 1e-6, 1e-3, 1e3, 1e6 };
-    const int n_off = (int)(sizeof(OFFSETS) / sizeof(OFFSETS[0]));
-    const int n_sc = (int)(sizeof(SCALES) / sizeof(SCALES[0]));
+    const double total = 11.0;      // runs per move: six offsets, 1e12, four scales
 
-    TestRate offset_rate = { 0 }, drift_rate = { 0 }, scale_rate = { 0 }, far_rate = { 0 };
-    TestRuleRates rules = { 0 };
-    TestRules total = { 0 };
-    TestSeed(400);
-
-    for (int i = 0; i < 150; i++)
+    // far from zero, both signs: rounding at the offset is ~1e-16 of it, so the move may differ by that much
+    for (int o = 0; o < 3; o++)
     {
-        MotionLimits p;
-        TestRandomParameters(&p, 0.05, 2.0, 0.03, 1.0);
-        TestWindowFor(&p, dt);
-        TestVelocityWindowFor(&p, dt);
-        const double dist = TestSign() * TestLogUniform(1e-2, 20.0) * p.MaxVelocity;
-        const Track ref = RunMove(&p, dist, 0.0, 1.0, dt, 1, 0);
-        if (ref.scans < 0) continue;
-
-        // far from zero: rounding at the offset is ~1e-16 of it, so the move may differ by that much
-        for (int k = 0; k < n_off; k++)
+        if (!TestPart()) continue;
+        TestRate offset_rate = { 0 }, drift_rate = { 0 };
+        TestRuleRates rules = { 0 };
+        TestRules rtotal = { 0 };
+        const long n = (long)fmax(1.0, (double)TestShare(2.0, total) / 2.0);
+        for (long i = 0; i < n; i++)
         {
-            const Track r = RunMove(&p, dist, OFFSETS[k], 1.0, dt, 0, ref.scans);
-            const double win = p.InPositionWindow;
-            const int rules_ok = TestRulesJudge(&rules, &r.rules);
-            TestRulesAdd(&total, &r.rules);
-            if (r.nan) rules.nan_runs++;
-            const long late = r.scans - ref.scans - (long)fmax(2.0, 0.01 * (double)ref.scans);
-            const double over = r.past - fmax(ref.past, 0.0) - win;
-            const int passed = rules_ok && !r.nan && (r.scans >= 0) && (late <= 0) && (r.miss <= win) && (over <= 0.0);
-            TestRateRun(&offset_rate, passed, fmax(over, r.miss - win));
-            TestRateRun(&drift_rate, r.dev <= win, r.dev);
-            if (!passed && TestRateShow(&offset_rate))
+            if (!TestCase(0, i)) continue;
+            MotionLimits p;
+            double dist;
+            Track ref;
+            if (!Reference(&p, &dist, &ref, dt)) continue;
+            for (int sg = -1; sg <= 1; sg += 2)
             {
-                printf("        move %d at %+g mm: parked after %ld scans (at zero %ld), %.3g mm from the target, past it %.3g mm (at zero %.3g), rules %s\n",
-                       i, OFFSETS[k], r.scans, ref.scans, r.miss, r.past, ref.past, rules_ok ? "ok" : "broken");
+                const double offset = sg * OFFSETS[o];
+                const Track r = RunMove(&p, dist, offset, 1.0, dt, 0, ref.scans, MAX_SCANS);
+                const double win = p.InPositionWindow;
+                const int rules_ok = TestRulesJudge(&rules, &r.rules);
+                TestRulesAdd(&rtotal, &r.rules);
+                if (r.nan) rules.nan_runs++;
+                const long late = r.scans - ref.scans - (long)fmax(2.0, 0.01 * (double)ref.scans);
+                const double over = r.past - fmax(ref.past, 0.0) - TestPastTol(&p);
+                const int passed = rules_ok && !r.nan && (r.scans >= 0) && (late <= 0) && (r.miss <= win) && (over <= 0.0);
+                TestRateRun(&offset_rate, passed, fmax(over, r.miss - win));
+                TestRateRun(&drift_rate, r.dev <= win, r.dev);
+                if (!passed)
+                {
+                    TestDetail(&offset_rate, "at %+g mm: parked after %ld scans (at zero %ld), %.3g mm from the target, past it %.3g mm (at zero %.3g), rules %s", offset, r.scans, ref.scans, r.miss, r.past, ref.past, rules_ok ? "ok" : "broken");
+                }
             }
         }
-
-        // 1e12 mm: rounding beyond the default window, reported only
-        {
-            const Track r = RunMove(&p, dist, 1e12, 1.0, dt, 0, ref.scans);
-            TestRateRun(&far_rate, (r.scans >= 0) && (labs(r.scans - ref.scans) <= 1), r.dev);
-        }
-
-        // every length scaled: the same move in other units
-        for (int k = 0; k < n_sc; k++)
-        {
-            const Track r = RunMove(&p, dist, 0.0, SCALES[k], dt, 0, ref.scans);
-            const double tol = 1e-9 * (1.0 + fabs(dist));
-            const int rules_ok = TestRulesJudge(&rules, &r.rules);
-            TestRulesAdd(&total, &r.rules);
-            if (r.nan) rules.nan_runs++;
-            const int passed = rules_ok && !r.nan && (labs(r.scans - ref.scans) <= 1) && (r.dev <= tol);
-            TestRateRun(&scale_rate, passed, r.dev / (1.0 + fabs(dist)));
-            if (!passed && TestRateShow(&scale_rate))
-            {
-                printf("        move %d in units x%g: parked after %ld scans (in mm %ld), off the move by %.3g of its length, rules %s\n",
-                       i, SCALES[k], r.scans, ref.scans, r.dev / (1.0 + fabs(dist)), rules_ok ? "ok" : "broken");
-            }
-        }
+        char name[64];
+        snprintf(name, sizeof name, "far from zero, +-%g mm", OFFSETS[o]);
+        TestRateReport(name, "moves", "parked in the window, in time, not past further", "mm", &offset_rate, 1);
+        snprintf(name, sizeof name, "far from zero, +-%g mm, drift", OFFSETS[o]);
+        TestRateReport(name, "moves", "within the position window of the move at zero", "mm off the move", &drift_rate, 0);
+        snprintf(name, sizeof name, "far from zero, +-%g mm:", OFFSETS[o]);
+        TestRuleRatesReport(name, "moves", &rules, &rtotal);
     }
 
-    TestRateReport("far from zero, up to 1e9 mm", "moves", "parked in the window, in time, not past further", "mm", &offset_rate, 1);
-    TestRateReport("far from zero, drift from the move at zero", "moves", "within the position window", "mm off the move", &drift_rate, 0);
-    TestRateReport("1e12 mm (rounding past the window)", "moves", "parked on the same scan", "mm off the move", &far_rate, 0);
-    TestRateReport("units x1e-6 .. x1e6", "moves", "the same move, parked on the same scan", "of its length", &scale_rate, 1);
-    TestRuleRatesReport("far and scaled:", "moves", &rules, &total);
+    // 1e12 mm: rounding beyond the default window, reported only
+    if (TestPart())
+    {
+        TestRate far_rate = { 0 };
+        const long n = TestShare(1.0, total);
+        for (long i = 0; i < n; i++)
+        {
+            if (!TestCase(0, i)) continue;
+            MotionLimits p;
+            double dist;
+            Track ref;
+            if (!Reference(&p, &dist, &ref, dt)) continue;
+            const Track r = RunMove(&p, dist, 1e12, 1.0, dt, 0, ref.scans, ref.scans + 2);       // parked on the same scan or not at all: no need to watch it hunt
+            TestRateRun(&far_rate, (r.scans >= 0) && (labs(r.scans - ref.scans) <= 1), r.dev);
+        }
+        TestRateReport("1e12 mm (rounding past the window)", "moves", "parked on the same scan", "mm off the move", &far_rate, 0);
+    }
 
-    return TestDone("test_scale");
+    // every length scaled: the same move in other units, the small ones and the large ones a part each
+    for (int half = 0; half < 2; half++)
+    {
+        if (!TestPart()) continue;
+        TestRate scale_rate = { 0 };
+        TestRuleRates rules = { 0 };
+        TestRules rtotal = { 0 };
+        const long n = (long)fmax(1.0, (double)TestShare(2.0, total) / 2.0);
+        for (long i = 0; i < n; i++)
+        {
+            if (!TestCase(0, i)) continue;
+            MotionLimits p;
+            double dist;
+            Track ref;
+            if (!Reference(&p, &dist, &ref, dt)) continue;
+            for (int k = 2 * half; k < (2 * half) + 2; k++)
+            {
+                const Track r = RunMove(&p, dist, 0.0, SCALES[k], dt, 0, ref.scans, MAX_SCANS);
+                const double tol = 1e-9 * (1.0 + fabs(dist));
+                const int rules_ok = TestRulesJudge(&rules, &r.rules);
+                TestRulesAdd(&rtotal, &r.rules);
+                if (r.nan) rules.nan_runs++;
+                const int passed = rules_ok && !r.nan && (labs(r.scans - ref.scans) <= 1) && (r.dev <= tol);
+                TestRateRun(&scale_rate, passed, r.dev / (1.0 + fabs(dist)));
+                if (!passed)
+                {
+                    TestDetail(&scale_rate, "in units x%g: parked after %ld scans (in mm %ld), off the move by %.3g of its length, rules %s", SCALES[k], r.scans, ref.scans, r.dev / (1.0 + fabs(dist)), rules_ok ? "ok" : "broken");
+                }
+            }
+        }
+        TestRateReport(half ? "units x1e3, x1e6" : "units x1e-6, x1e-3", "moves", "the same move, parked on the same scan", "of its length", &scale_rate, 1);
+        TestRuleRatesReport(half ? "units x1e3, x1e6:" : "units x1e-6, x1e-3:", "moves", &rules, &rtotal);
+    }
+
+    return TestDone();
 }

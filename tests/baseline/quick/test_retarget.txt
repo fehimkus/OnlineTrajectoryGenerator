@@ -1,0 +1,42 @@
+33645 33645 0 ordinary: target | mm
+167 167 0 ordinary: park | mm
+33645 33645 0 ordinary: jerk | x param
+33645 33645 0 ordinary: acceleration | x param
+33645 33645 0 ordinary: velocity | x param
+33645 33645 0 ordinary: kinematics | rel
+33645 33645 0 ordinary: status | scans
+29340 29340 0 accelerates hard, brakes soft: target | mm
+167 167 0 accelerates hard, brakes soft: park | mm
+29340 29340 0 accelerates hard, brakes soft: jerk | x param
+29340 29340 0 accelerates hard, brakes soft: acceleration | x param
+29340 29340 0 accelerates hard, brakes soft: velocity | x param
+29340 29340 0 accelerates hard, brakes soft: kinematics | rel
+29340 29340 0 accelerates hard, brakes soft: status | scans
+36479 36479 0 accelerates soft, brakes hard: target | mm
+167 167 0 accelerates soft, brakes hard: park | mm
+36479 36479 0 accelerates soft, brakes hard: jerk | x param
+36479 36479 0 accelerates soft, brakes hard: acceleration | x param
+36479 36479 0 accelerates soft, brakes hard: velocity | x param
+36479 36479 0 accelerates soft, brakes hard: kinematics | rel
+36479 36479 0 accelerates soft, brakes hard: status | scans
+37291 37291 0 slow, long ramps: target | mm
+167 167 0 slow, long ramps: park | mm
+37291 37291 0 slow, long ramps: jerk | x param
+37291 37291 0 slow, long ramps: acceleration | x param
+37291 37291 0 slow, long ramps: velocity | x param
+37291 37291 0 slow, long ramps: kinematics | rel
+37291 37291 0 slow, long ramps: status | scans
+33448 33448 0 fast, 10-scan jerk ramp: target | mm
+167 167 0 fast, 10-scan jerk ramp: park | mm
+33448 33448 0 fast, 10-scan jerk ramp: jerk | x param
+33448 33448 0 fast, 10-scan jerk ramp: acceleration | x param
+33448 33448 0 fast, 10-scan jerk ramp: velocity | x param
+33448 33448 0 fast, 10-scan jerk ramp: kinematics | rel
+33448 33448 0 fast, 10-scan jerk ramp: status | scans
+32210 32210 0 random axes: target | mm
+167 167 0 random axes: park | mm
+32210 32210 0 random axes: jerk | x param
+32210 32210 0 random axes: acceleration | x param
+32210 32210 0 random axes: velocity | x param
+32210 32210 0 random axes: kinematics | rel
+32210 32210 0 random axes: status | scans

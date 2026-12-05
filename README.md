@@ -1,8 +1,5 @@
 # OnlineTrajectoryGenerator
 
-[![mutation](https://github.com/fehimkus/OnlineTrajectoryGenerator/actions/workflows/mutation.yml/badge.svg)](https://github.com/fehimkus/OnlineTrajectoryGenerator/actions/workflows/mutation.yml)
-[![compile matrix](https://github.com/fehimkus/OnlineTrajectoryGenerator/actions/workflows/matrix.yml/badge.svg)](https://github.com/fehimkus/OnlineTrajectoryGenerator/actions/workflows/matrix.yml)
-
 **A jerk-limited motion core that re-decides the whole trajectory every scan.**
 
 There is no stored profile. Nothing is planned up front, nothing is cached, nothing survives
@@ -62,20 +59,25 @@ raised jerk.
 
 ## What has been verified
 
-Every number below is measured, not estimated, and comes from `ctest` (`tests/`, plain C, ~16 s)
-at a 1 ms scan unless stated. Motion parameters are randomised **independently** of each other.
+Every number below is measured, not estimated. It comes from `full_test` (200 000 random cases per
+test, ~6.6e10 scans, first run, seed `0x25cece14801f00d6`) at a 1 ms scan unless stated; motion
+parameters are randomised **independently** of each other. `quick_test` runs the same checks on
+1000 fixed cases per test in seconds.
 
 | Stage | Check | Result |
 |---|---|---|
-| **Brake distance** | against the optimal brake integrated numerically, five regimes and every branch switch from both sides, both directions | worst **4e-11 mm**, relative error ≤ 1e-10 |
-| **Whole moves** | 400 slow axes at 1 ms, 150 ordinary axes at 0.1 ms | overshoot **0**, every move settles |
-| **Short jerk ramps** | 800 moves with ramps down to 5 ms | 171 overshoot, worst **0.188 mm** — scan granularity, it shrinks with the scan period (see below) |
-| **Velocity commands** | 600 runs, random start state and command | **600/600** land exactly, `\|v - cmd\|` = **0** |
+| **Brake distance** | against the optimal brake integrated numerically, five regimes and every branch switch from both sides, both directions | worst **5.4e-9 mm**, relative error ≤ 2e-11; `(-v, -a)` bit-identical |
+| **The contract, every scan** | outputs as documented (error, flags, brake distance, last valid set, parks), the state following the jerk handed out | **never broken** in 6.6e10 scans |
 | **Jerk and acceleration** | every scan of every test, against the parameters in force on that scan | **never exceeded** (outside a zero crossing, see below) |
-| **Parameters changed mid-move** | each parameter lowered and raised, all four redrawn, three random changes per move | jerk and acceleration never exceeded |
-| **Stress** | 2000 moves, 10695 random triggers (parameters x0.2..x5, new commands) | **0** swinging around the target, no NaN |
-| **Abuse** | a deterministic matrix: 5 axes x 24 parameter patterns x 6 motion phases x 3 burst spacings x 5 command kinds, 8640 rounds, 9.4e7 scans | **0** swinging around the target |
-| **Direction symmetry** | 300 mirrored move pairs, every sign flipped | `\|forward + backward\|` = **0**, bit-identical |
+| **Whole moves** | 26 667 slow axes at 1 ms, 10 000 ordinary axes at 0.1 ms | overshoot **0**, every move settles and stays parked bit for bit |
+| **Short jerk ramps** | 53 333 moves with ramps down to 5 ms | 21 % overshoot, worst **1.57 mm** — scan granularity, it shrinks with the scan period (see below) |
+| **Velocity commands** | 40 000 runs, random start state and command | **40 000/40 000** land exactly, `\|v - cmd\|` = **0** |
+| **Parameters changed mid-move** | each parameter lowered and raised, all four redrawn, three random changes per move; on a Fibonacci clock with limits, jogs and moving limits | jerk and acceleration never exceeded; unforced overshoot and velocity growth remain (see below) |
+| **Stress** | 140 000 moves, 1–10 random triggers each (parameters x0.2..x5, new commands) | **0** swinging around the target, no NaN |
+| **Abuse** | bursts of parameter and command changes at every phase of a motion, 200 000 scripts | **0** swinging on the named axes; 15 on random axes far outside the envelope (see below) |
+| **Direction symmetry** | 20 000 mirrored pairs from any state, both command kinds, software limits mirrored | `\|forward + backward\|` = **0**, bit-identical |
+| **Purity** | 10 000 runs interleaved with calls for other axes, broken input included | the same run bit for bit, inputs never written |
+| **Fuzz** | 100 000 runs and 150 000 single scans, parameters over nine decades, wild start states, inside the 20-scan jerk-ramp envelope | every run comes to rest; the velocity rule missed 3 times (see below) |
 | **Real-time cost** | 200k scans, -O2 | about **0.1 µs** per scan, 0.01 % of a 1 ms cycle |
 | **Determinism** | scan path audited | no allocation, no recursion, no unbounded loop — fixed cost every cycle |
 
@@ -101,6 +103,14 @@ Stated plainly, because a motion core that oversells itself is worse than one th
   It is scan granularity: from a ramp of 20 scans on, nothing overshoots. Rule of thumb for the
   caller: `Jerk <= min(MaxAcceleration, MaxDeceleration) / (20 * deltaTime)`, `InPositionWindow`
   above `Jerk * deltaTime^3` and `InVelocityWindow` above `Jerk * deltaTime^2`.
+- **What 200 000 random cases per test still find.** After motion parameters are changed mid-move
+  the axis can go past its target further than the hardest stop at the change forces (rare, up to
+  metres when the jerk is lowered hard); the settling velocity can grow above `MaxVelocity` when a
+  feed hold arrives while braking onto a software limit, or under a storm of parameter changes; an
+  axis whose `MaxAcceleration` is hundreds of times its `MaxDeceleration`, with a deceleration ramp
+  shorter than one scan, can swing round its target for ever. Every case is in
+  `build/test-failures/full/` with how it started and what changed on the way; the list is kept in
+  `CLAUDE.md` ("Open").
 - **Hardware.** Everything above is simulation. No drive, no real scan jitter, no drive that fails
   to follow the jerk command. `deltaTime` is a plain parameter — calling the core on a deterministic
   cycle is the integrator's responsibility.
@@ -110,14 +120,30 @@ Stated plainly, because a motion core that oversells itself is worse than one th
 
 ## Build
 
-CMake and a C compiler, nothing else. Every test is a discrete, scan-by-scan simulation run by
-`ctest`:
+CMake and a C compiler, nothing else. Every test is a discrete, scan-by-scan simulation, and the
+suite runs in two modes:
 
 ```bash
 cmake -B build -S .
 cmake --build build -j
-(cd build && ctest)
+./build/tests/quick_test        # 1000 fixed cases per test, the same every run: the check after a change (seconds)
+./build/tests/full_test         # 200000 random cases per test, a new seed every run: the deep search (tens of minutes)
+(cd build && ctest)             # the quick tests one by one
 ```
+
+Both runners split every test into parts and run them on all cores. `quick_test` is compared with
+`tests/baseline/quick` exactly; `full_test` draws new cases every run, prints its seed, and is
+compared with `tests/baseline/full` statistically. Every failing case is written down in
+`build/test-failures/<quick|full>/<test>.txt`: the state and parameters it started from, every change
+made on the way (on which scan, where the axis was, which parameter or command from what to what),
+where it went past its target or a limit, the first scan a rule broke, and the command that reruns
+that one case alone (`build/tests/<test> --full --seed=<seed> --case=P:S:I`).
+
+On every scan of every test a position watch checks the one thing that must never happen: a
+position move going past its target, or any move past a software limit, further than the hardest
+stop at the last change forced it, or a parked axis moving while nothing changed. That is an
+**EMERGENCY**, reported as `EMERG` whatever the baseline says. Exit code: 0 passed, 1 failed on known
+defects only, 2 a regression or a new failure, plus 4 when there was an emergency.
 
 The core itself is two files — `src/TrajectoryGenerator.h` and `src/TrajectoryGenerator.c` — plain
 C99 depending on nothing but `math.h`, so it drops into a controller as it is. The header is

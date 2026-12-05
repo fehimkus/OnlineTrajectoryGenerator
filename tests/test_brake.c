@@ -1,5 +1,6 @@
 // BrakeDistance against the numerically integrated optimal brake, in every regime, and at every
-// threshold where the formula switches branch. the only independent check of the formulas
+// threshold where the formula switches branch. the only independent check of the formulas. every
+// state is judged in both directions too: (-v, -a) has to give the same distance, bit for bit
 #include "test_util.h"
 
 #define REF_STEPS 1e4
@@ -7,25 +8,33 @@
 #define ABS_TOL 1e-12           // mm, for the tiny distances
 
 static const double EPS[] = { -1e-5, -1e-6, -1e-7, -1e-9, 0.0, 1e-9, 1e-7, 1e-6, 1e-5 };
+#define N_EPS ((int)(sizeof(EPS) / sizeof(EPS[0])))
 
 typedef struct
 {
     TestRate rate;              // excess: relative error past the tolerance
+    TestRate mirror;            // (-v, -a) the same distance, bit for bit
     double worst_abs, worst_rel;    // over every state, passed or not
 } Score;
 
 static void Judge(Score *s, double v, double a, double max_dec, double jerk)
 {
+    TestNote("the state: v %.17g a %.17g, MaxDeceleration %.17g, Jerk %.17g", v, a, max_dec, jerk);
     const double b = BrakeDistance(v, a, max_dec, jerk);
+    const double bm = BrakeDistance(-v, -a, max_dec, jerk);
     const double r = TestReferenceBrake(v, a, max_dec, jerk, REF_STEPS);
     const double e = fabs(b - r);
     const double rel = (r > 0.0) ? (e / r) : e;
     const int passed = isfinite(b) && (b >= 0.0) && (e <= ((REL_TOL * r) + ABS_TOL));
 
     TestRateRun(&s->rate, passed, isfinite(b) ? rel : INFINITY);
+    TestRateRun(&s->mirror, b == bm, fabs(b - bm));
     if (e > s->worst_abs) s->worst_abs = e;
     if ((r > 0.0) && ((e / r) > s->worst_rel)) s->worst_rel = e / r;
-    if (!passed && TestRateShow(&s->rate)) printf("        v %.17g a %.17g max_dec %.17g jerk %.17g: %.12g against %.12g\n", v, a, max_dec, jerk, b, r);
+    if (!passed)
+        TestDetail(&s->rate, "v %.17g a %.17g max_dec %.17g jerk %.17g: %.12g against %.12g", v, a, max_dec, jerk, b, r);
+    if ((b != bm))
+        TestDetail(&s->mirror, "v %.17g a %.17g: %.17g, mirrored %.17g", v, a, b, bm);
 }
 
 static void Report(const char *name, const Score *s)
@@ -33,22 +42,28 @@ static void Report(const char *name, const Score *s)
     char what[64];
     snprintf(what, sizeof what, "on the reference (worst %.1e mm, rel %.1e)", s->worst_abs, s->worst_rel);
     TestRateReport(name, "states", what, "rel", &s->rate, 1);
+    char line[96];
+    snprintf(line, sizeof line, "%s, mirrored", name);
+    TestRateReport(line, "states", "the same distance for (-v, -a)", "mm", &s->mirror, 1);
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
-    TestBegin("test_brake");
-    printf("brake distance against the integrated optimal brake\n");
+    TestBegin("test_brake", argc, argv);
+    TestTitle("brake distance against the integrated optimal brake");
+    const double total = (5.0 * 60.0) + (6.0 * 72.0);       // the old proportions: 60 states per regime, 72 per branch switch
 
     // regimes, realistic states (deceleration up to 1.3x its limit, ramps 2 ms .. 2 s)
     const char *regime[] = { "general (any v, any a)", "|a*v| tiny, neither small", "cruising, a == 0",
                              "standing, v == 0, a != 0", "both tiny" };
     for (int k = 0; k < 5; k++)
     {
+        if (!TestPart()) continue;
         Score s = { 0 };
-        TestSeed(100 + (uint64_t)k);
-        for (int i = 0; i < 60; i++)
+        const long n = TestShare(60.0, total);
+        for (long i = 0; i < n; i++)
         {
+            if (!TestCase(0, i)) continue;
             const double max_dec = TestLogUniform(0.05, 5000.0);
             const double jerk = max_dec / TestLogUniform(2e-3, 2.0);
             const double v_scale = max_dec * TestLogUniform(2e-3, 3.0);
@@ -70,11 +85,13 @@ int main(void)
                            "slowing: v1 = max_dec^2/(2 jerk)", "cruising: v = max_dec^2/jerk", "standing: v1 = max_dec^2/jerk" };
     for (int k = 0; k < 6; k++)
     {
+        if (!TestPart()) continue;
         Score s = { 0 };
-        TestSeed(200 + (uint64_t)k);
-        for (int r = 0; r < 8; r++)
+        const long n = (TestShare(72.0, total) + N_EPS - 1) / N_EPS;      // one case: the switch hit at every offset
+        for (long r = 0; r < n; r++)
         {
-            for (int e = 0; e < 9; e++)
+            if (!TestCase(0, r)) continue;
+            for (int e = 0; e < N_EPS; e++)
             {
                 const double max_dec = TestLogUniform(1.0, 100.0);
                 const double jerk = max_dec / TestLogUniform(0.02, 0.5);
@@ -97,6 +114,7 @@ int main(void)
     }
 
     // the exact zeros, where an "is it zero" test written as "< 0" would hand back 0
+    if (TestPart())
     {
         TestRate rate = { 0 };
         const double standing = BrakeDistance(0.0, 0.0, 100.0, 1000.0);
@@ -109,5 +127,5 @@ int main(void)
         TestRateReport("exact zeros, cruising, tiny acceleration", "cases", "on the expected side", "mm", &rate, 1);
     }
 
-    return TestDone("test_brake");
+    return TestDone();
 }

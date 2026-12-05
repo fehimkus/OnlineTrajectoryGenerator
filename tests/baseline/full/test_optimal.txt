@@ -1,0 +1,24 @@
+36364 36364 0 slow axes, 1 ms: | of the shortest time
+36364 36364 0 slow axes, 1 ms: jerk | x param
+36364 36364 0 slow axes, 1 ms: acceleration | x param
+36364 36364 0 slow axes, 1 ms: velocity | x param
+36364 36364 0 slow axes, 1 ms: kinematics | rel
+36364 36364 0 slow axes, 1 ms: status | scans
+72727 72727 0 ordinary axes, 1 ms: | of the shortest time
+72727 72727 0 ordinary axes, 1 ms: jerk | x param
+72727 72727 0 ordinary axes, 1 ms: acceleration | x param
+72727 72727 0 ordinary axes, 1 ms: velocity | x param
+72727 72727 0 ordinary axes, 1 ms: kinematics | rel
+72727 72727 0 ordinary axes, 1 ms: status | scans
+18182 18182 0 ordinary axes, 0.1 ms: | of the shortest time
+18182 18182 0 ordinary axes, 0.1 ms: jerk | x param
+18182 18182 0 ordinary axes, 0.1 ms: acceleration | x param
+18182 18182 0 ordinary axes, 0.1 ms: velocity | x param
+18182 18182 0 ordinary axes, 0.1 ms: kinematics | rel
+18182 18182 0 ordinary axes, 0.1 ms: status | scans
+72726 72727 0.0025952378255060097 everything, ramps to 2 ms, 1 ms: | of the shortest time
+72727 72727 0 everything, ramps to 2 ms, 1 ms: jerk | x param
+72727 72727 0 everything, ramps to 2 ms, 1 ms: acceleration | x param
+72727 72727 0 everything, ramps to 2 ms, 1 ms: velocity | x param
+72727 72727 0 everything, ramps to 2 ms, 1 ms: kinematics | rel
+72727 72727 0 everything, ramps to 2 ms, 1 ms: status | scans

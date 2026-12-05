@@ -1,0 +1,99 @@
+5509 5509 0 position target NaN | x allowed
+5509 5509 0 position target NaN: jerk | x param
+5509 5509 0 position target NaN: acceleration | x param
+5509 5509 0 position target NaN: velocity | x param
+5509 5509 0 position target NaN: kinematics | rel
+5509 5509 0 position target NaN: status | scans
+5509 5509 0 position target +inf | x allowed
+5509 5509 0 position target +inf: jerk | x param
+5509 5509 0 position target +inf: acceleration | x param
+5509 5509 0 position target +inf: velocity | x param
+5509 5509 0 position target +inf: kinematics | rel
+5509 5509 0 position target +inf: status | scans
+5509 5509 0 position target -inf | x allowed
+5509 5509 0 position target -inf: jerk | x param
+5509 5509 0 position target -inf: acceleration | x param
+5509 5509 0 position target -inf: velocity | x param
+5509 5509 0 position target -inf: kinematics | rel
+5509 5509 0 position target -inf: status | scans
+5509 5509 0 velocity target NaN | x allowed
+5509 5509 0 velocity target NaN: jerk | x param
+5509 5509 0 velocity target NaN: acceleration | x param
+5509 5509 0 velocity target NaN: velocity | x param
+5509 5509 0 velocity target NaN: kinematics | rel
+5509 5509 0 velocity target NaN: status | scans
+5509 5509 0 velocity target +inf | x allowed
+5509 5509 0 velocity target +inf: jerk | x param
+5509 5509 0 velocity target +inf: acceleration | x param
+5509 5509 0 velocity target +inf: velocity | x param
+5509 5509 0 velocity target +inf: kinematics | rel
+5509 5509 0 velocity target +inf: status | scans
+5509 5509 0 velocity target -inf | x allowed
+5509 5509 0 velocity target -inf: jerk | x param
+5509 5509 0 velocity target -inf: acceleration | x param
+5509 5509 0 velocity target -inf: velocity | x param
+5509 5509 0 velocity target -inf: kinematics | rel
+5509 5509 0 velocity target -inf: status | scans
+5509 5509 0 command type 7, target 250 | x allowed
+5509 5509 0 command type 7, target 250: jerk | x param
+5509 5509 0 command type 7, target 250: acceleration | x param
+5509 5509 0 command type 7, target 250: velocity | x param
+5509 5509 0 command type 7, target 250: kinematics | rel
+5509 5509 0 command type 7, target 250: status | scans
+5509 5509 0 command type -1, target 50 | x allowed
+5509 5509 0 command type -1, target 50: jerk | x param
+5509 5509 0 command type -1, target 50: acceleration | x param
+5509 5509 0 command type -1, target 50: velocity | x param
+5509 5509 0 command type -1, target 50: kinematics | rel
+5509 5509 0 command type -1, target 50: status | scans
+5509 5509 0 scan period NaN | x allowed
+5509 5509 0 scan period NaN: jerk | x param
+5509 5509 0 scan period NaN: acceleration | x param
+5509 5509 0 scan period NaN: velocity | x param
+5509 5509 0 scan period NaN: kinematics | rel
+5509 5509 0 scan period NaN: status | scans
+5509 5509 0 scan period +inf | x allowed
+5509 5509 0 scan period +inf: jerk | x param
+5509 5509 0 scan period +inf: acceleration | x param
+5509 5509 0 scan period +inf: velocity | x param
+5509 5509 0 scan period +inf: kinematics | rel
+5509 5509 0 scan period +inf: status | scans
+5509 5509 0 positive limit NaN | x allowed
+5509 5509 0 positive limit NaN: jerk | x param
+5509 5509 0 positive limit NaN: acceleration | x param
+5509 5509 0 positive limit NaN: velocity | x param
+5509 5509 0 positive limit NaN: kinematics | rel
+5509 5509 0 positive limit NaN: status | scans
+5509 5509 0 negative limit NaN | x allowed
+5509 5509 0 negative limit NaN: jerk | x param
+5509 5509 0 negative limit NaN: acceleration | x param
+5509 5509 0 negative limit NaN: velocity | x param
+5509 5509 0 negative limit NaN: kinematics | rel
+5509 5509 0 negative limit NaN: status | scans
+14166 14166 0 state position NaN / inf | x allowed
+14166 14166 0 state velocity NaN / inf | x allowed
+14166 14166 0 state acceleration NaN / inf | x allowed
+14166 14166 0 state jerk applicable NaN / inf | mm off the reference
+56664 56664 0 broken state: jerk | x param
+56664 56664 0 broken state: acceleration | x param
+56664 56664 0 broken state: velocity | x param
+56664 56664 0 broken state: kinematics | rel
+56664 56664 0 broken state: status | scans
+9444 9444 0 feed hold (MaxVelocity 0) | mm
+9444 9444 0 feed hold: jerk | x param
+9444 9444 0 feed hold: acceleration | x param
+9444 9444 0 feed hold: velocity | x param
+9444 9444 0 feed hold: kinematics | rel
+9444 9444 0 feed hold: status | scans
+61386 61386 0 broken limits mid-move | mm
+61386 61386 0 broken limits mid-move: jerk | x param
+61386 61386 0 broken limits mid-move: acceleration | x param
+61386 61386 0 broken limits mid-move: velocity | x param
+61386 61386 0 broken limits mid-move: kinematics | rel
+61386 61386 0 broken limits mid-move: status | scans
+6296 6296 0 plain moves report nothing | bits
+6296 6296 0 plain moves: jerk | x param
+6296 6296 0 plain moves: acceleration | x param
+6296 6296 0 plain moves: velocity | x param
+6296 6296 0 plain moves: kinematics | rel
+6296 6296 0 plain moves: status | scans

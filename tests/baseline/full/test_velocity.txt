@@ -1,0 +1,42 @@
+28561 28571 0 same sign, 1 ms: | mm/s or of the time
+28571 28571 0 same sign, 1 ms: jerk | x param
+28571 28571 0 same sign, 1 ms: acceleration | x param
+28571 28571 0 same sign, 1 ms: velocity | x param
+28571 28571 0 same sign, 1 ms: kinematics | rel
+28571 28571 0 same sign, 1 ms: status | scans
+28541 28571 0.041811893578900139 same sign, 0.1 ms: | mm/s or of the time
+28571 28571 0 same sign, 0.1 ms: jerk | x param
+28571 28571 0 same sign, 0.1 ms: acceleration | x param
+28571 28571 0 same sign, 0.1 ms: velocity | x param
+28571 28571 0 same sign, 0.1 ms: kinematics | rel
+28571 28571 0 same sign, 0.1 ms: status | scans
+28571 28571 0 crossing zero, 1 ms: | mm/s or of the time
+28571 28571 0 crossing zero, 1 ms: jerk | x param
+28571 28571 0 crossing zero, 1 ms: acceleration | x param
+28571 28571 0 crossing zero, 1 ms: velocity | x param
+28571 28571 0 crossing zero, 1 ms: kinematics | rel
+28571 28571 0 crossing zero, 1 ms: status | scans
+38095 38095 0 any start, acceleration on, 1 ms: | mm/s
+38095 38095 0 any start, acceleration on, 1 ms: jerk | x param
+38095 38095 0 any start, acceleration on, 1 ms: acceleration | x param
+38095 38095 0 any start, acceleration on, 1 ms: velocity | x param
+38095 38095 0 any start, acceleration on, 1 ms: kinematics | rel
+38095 38095 0 any start, acceleration on, 1 ms: status | scans
+38095 38095 0 new command mid-change, 1 ms: | mm/s
+38095 38095 0 new command mid-change, 1 ms: jerk | x param
+38095 38095 0 new command mid-change, 1 ms: acceleration | x param
+38095 38095 0 new command mid-change, 1 ms: velocity | x param
+38095 38095 0 new command mid-change, 1 ms: kinematics | rel
+38095 38095 0 new command mid-change, 1 ms: status | scans
+19048 19048 0 jitter 0.5 .. 1.5 ms: | mm/s
+19048 19048 0 jitter 0.5 .. 1.5 ms: jerk | x param
+19048 19048 0 jitter 0.5 .. 1.5 ms: acceleration | x param
+19048 19048 0 jitter 0.5 .. 1.5 ms: velocity | x param
+19048 19048 0 jitter 0.5 .. 1.5 ms: kinematics | rel
+19048 19048 0 jitter 0.5 .. 1.5 ms: status | scans
+19048 19048 0 jitter 0.1 .. 3 ms: | mm/s
+19048 19048 0 jitter 0.1 .. 3 ms: jerk | x param
+19048 19048 0 jitter 0.1 .. 3 ms: acceleration | x param
+19048 19048 0 jitter 0.1 .. 3 ms: velocity | x param
+19048 19048 0 jitter 0.1 .. 3 ms: kinematics | rel
+19048 19048 0 jitter 0.1 .. 3 ms: status | scans

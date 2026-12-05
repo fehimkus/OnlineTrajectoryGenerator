@@ -1,0 +1,36 @@
+41913 42000 240.06291821888234 stress, position, 1-3 triggers: | mm
+42000 42000 0 stress, position, 1-3 triggers: jerk | x param
+42000 42000 0 stress, position, 1-3 triggers: acceleration | x param
+42000 42000 0 stress, position, 1-3 triggers: velocity | x param
+42000 42000 0 stress, position, 1-3 triggers: kinematics | rel
+42000 42000 0 stress, position, 1-3 triggers: status | scans
+41826 42000 11668.125393697517 stress, position, 4-6 triggers: | mm
+42000 42000 0 stress, position, 4-6 triggers: jerk | x param
+42000 42000 0 stress, position, 4-6 triggers: acceleration | x param
+41996 42000 0.0029353077151093032 stress, position, 4-6 triggers: velocity | x param
+42000 42000 0 stress, position, 4-6 triggers: kinematics | rel
+42000 42000 0 stress, position, 4-6 triggers: status | scans
+55695 56000 11556.129091713965 stress, position, 7-10 triggers: | mm
+56000 56000 0 stress, position, 7-10 triggers: jerk | x param
+56000 56000 0 stress, position, 7-10 triggers: acceleration | x param
+55993 56000 0.006452438796637372 stress, position, 7-10 triggers: velocity | x param
+56000 56000 0 stress, position, 7-10 triggers: kinematics | rel
+56000 56000 0 stress, position, 7-10 triggers: status | scans
+18000 18000 0 stress, velocity, 1-3 triggers: | mm
+18000 18000 0 stress, velocity, 1-3 triggers: jerk | x param
+18000 18000 0 stress, velocity, 1-3 triggers: acceleration | x param
+18000 18000 0 stress, velocity, 1-3 triggers: velocity | x param
+18000 18000 0 stress, velocity, 1-3 triggers: kinematics | rel
+18000 18000 0 stress, velocity, 1-3 triggers: status | scans
+18000 18000 0 stress, velocity, 4-6 triggers: | mm
+18000 18000 0 stress, velocity, 4-6 triggers: jerk | x param
+18000 18000 0 stress, velocity, 4-6 triggers: acceleration | x param
+18000 18000 0 stress, velocity, 4-6 triggers: velocity | x param
+18000 18000 0 stress, velocity, 4-6 triggers: kinematics | rel
+18000 18000 0 stress, velocity, 4-6 triggers: status | scans
+24000 24000 0 stress, velocity, 7-10 triggers: | mm
+24000 24000 0 stress, velocity, 7-10 triggers: jerk | x param
+24000 24000 0 stress, velocity, 7-10 triggers: acceleration | x param
+24000 24000 0 stress, velocity, 7-10 triggers: velocity | x param
+24000 24000 0 stress, velocity, 7-10 triggers: kinematics | rel
+24000 24000 0 stress, velocity, 7-10 triggers: status | scans

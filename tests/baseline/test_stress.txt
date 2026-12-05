@@ -1,4 +1,0 @@
-1993 2000 359.49367051037109 stress | mm
-2000 2000 0 stress: jerk | x param
-2000 2000 0 stress: acceleration | x param
-2000 2000 0 stress: velocity | x param

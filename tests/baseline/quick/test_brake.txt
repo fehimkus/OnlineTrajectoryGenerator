@@ -1,0 +1,23 @@
+82 82 0 general (any v, any a) | rel
+82 82 0 general (any v, any a), mirrored | mm
+82 82 0 |a*v| tiny, neither small | rel
+82 82 0 |a*v| tiny, neither small, mirrored | mm
+82 82 0 cruising, a == 0 | rel
+82 82 0 cruising, a == 0, mirrored | mm
+82 82 0 standing, v == 0, a != 0 | rel
+82 82 0 standing, v == 0, a != 0, mirrored | mm
+82 82 0 both tiny | rel
+82 82 0 both tiny, mirrored | mm
+99 99 0 speeding up: v1 = max_dec^2/jerk | rel
+99 99 0 speeding up: v1 = max_dec^2/jerk, mirrored | mm
+99 99 0 slowing: v = critical velocity | rel
+99 99 0 slowing: v = critical velocity, mirrored | mm
+99 99 0 slowing: |a| = max_dec | rel
+99 99 0 slowing: |a| = max_dec, mirrored | mm
+99 99 0 slowing: v1 = max_dec^2/(2 jerk) | rel
+99 99 0 slowing: v1 = max_dec^2/(2 jerk), mirrored | mm
+99 99 0 cruising: v = max_dec^2/jerk | rel
+99 99 0 cruising: v = max_dec^2/jerk, mirrored | mm
+99 99 0 standing: v1 = max_dec^2/jerk | rel
+99 99 0 standing: v1 = max_dec^2/jerk, mirrored | mm
+3 3 0 exact zeros, cruising, tiny acceleration | mm

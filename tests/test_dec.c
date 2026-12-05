@@ -2,7 +2,7 @@
 // limits, and with limits and new targets. see test_random.h
 #include "test_random.h"
 
-int main(void)
+int main(int argc, char **argv)
 {
-    return RandomParameterTest(P_DEC, 150, "test_dec");
+    return RandomParameterTest(P_DEC, "test_dec", argc, argv);
 }

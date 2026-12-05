@@ -10,7 +10,8 @@
 //   ahead     the limit moved ahead of a running axis: inside its hardest stop (forced past) or beyond
 // expected end: at the limit and standing (a target outside or a jog outwards: InPosition stays 0),
 // parked on a target inside, running inwards at the jog, or - a jog of 0 from outside - back inside
-// and standing. never InPosition while outside.
+// and standing. never InPosition while outside. standing is standing: parked, jerk and acceleration 0
+// (a jog at its limit used to hunt there, flipping the jerk every scan, inside both windows)
 // every case runs on both sides, the positive limit and its mirror on the negative one
 #include "test_util.h"
 
@@ -38,6 +39,7 @@ typedef struct
     TestRate past;          // not further past a limit than the hardest stop carried it; excess mm, granularity counted apart
     TestRate parked;        // never InPosition outside a limit
     TestRate end;           // ended as expected
+    TestRate still;         // standing means standing: no jerk turning over at the end; excess in sign flips
     TestRuleRates rules;
     TestRules total;
 } Tally;
@@ -51,7 +53,7 @@ static double U(const Run *r)
 // moves the axis by about jerk*dt^3, below that the end of the move is granularity, not a breach
 static double Tol(const Run *r)
 {
-    return r->p.InPositionWindow;
+    return TestPastTol(&r->p);
 }
 
 static void SetLimit(Run *r, double limit_u)
@@ -106,11 +108,8 @@ static void Init(Run *r, const MotionLimits *p, double side, double dt)
 
 static int Scan(Run *r)
 {
-    const MotionState s0 = r->st;
-    r->last = GenerateTrajectory(&r->st, &r->p, &r->cmd, r->dt);
-    r->st = r->last.State;
-    TestCheckScan(&r->rules, &r->p, s0, &r->last, r->dt);
-    if (!isfinite(r->st.Position) || !isfinite(r->st.Velocity) || !isfinite(r->st.Acceleration))
+    r->last = TestStep(&r->rules, &r->st, &r->p, &r->cmd, r->dt);
+    if (!TestStateFinite(&r->st))
     {
         r->nan = 1;
         return 0;
@@ -138,12 +137,16 @@ static void Finish(Run *r, Tally *tl, int expect, const char *what)
     const long n_watch = (long)(1.0 / r->dt);
     const double win = r->p.InPositionWindow, vwin = r->p.InVelocityWindow, tol = Tol(r);
     int ok = 1;
+    long flips = 0;         // jerk sign changes in the watched second: an axis hunting round its goal turns it every scan
+    double jerk_prev = 0.0;
 
     for (long n = 0; (n < n_run) && Scan(r); n++) {}
     for (long n = 0; (n < n_watch) && !r->nan; n++)
     {
         if (!Scan(r)) break;
         const double u = U(r);
+        if ((r->last.Jerk * jerk_prev) < 0.0) flips++;
+        if (r->last.Jerk != 0.0) jerk_prev = r->last.Jerk;
         if (expect == END_AT_LIMIT)     // standing at the limit, not parked on a target it cannot reach
         {
             if ((u > (r->limit_u + tol)) || (u < (r->limit_u - win)) || (fabs(r->st.Velocity) > vwin) || r->last.InPosition) ok = 0;
@@ -157,6 +160,14 @@ static void Finish(Run *r, Tally *tl, int expect, const char *what)
     if (expect == END_MOVING_IN) ok = ok && r->last.InVelocity && (r->st.Velocity == r->cmd.Target);
     if (expect == END_STANDING_IN) ok = ok && r->last.InVelocity && (r->st.Velocity == 0.0);
 
+    // an end that stands - at a limit, or back inside on a jog of 0 - stands still: parked, the jerk
+    // and the acceleration exactly 0. an arrival late in the watched second may turn the jerk a few times
+    if ((expect == END_AT_LIMIT) || (expect == END_STANDING_IN))
+    {
+        const int still = (flips <= 4) && (r->last.Jerk == 0.0) && (r->st.Acceleration == 0.0);
+        TestRateRun(&tl->still, still, (double)flips);
+    }
+
     if (r->nan) { tl->rules.nan_runs++; ok = 0; }
     // a breach within GRANULAR_BAND * jerk * dt^3 is scan granularity: measured, every one of them is
     // gone at a 0.1 ms scan (12 .. 109 of that unit at 1 ms); the real ones start at ~2500
@@ -169,11 +180,10 @@ static void Finish(Run *r, Tally *tl, int expect, const char *what)
     TestRulesJudge(&tl->rules, &r->rules);
     TestRulesAdd(&tl->total, &r->rules);
 
-    if ((past_bad || r->parked_outside || !ok) && TestRateShow(&tl->end))
+    if ((past_bad || r->parked_outside || !ok))
     {
-        printf("        %s, side %+.0f: v %.4g a %.4g d %.4g j %.4g | limit %.6g, ended at %.6g v %.4g a %.4g, past %.4g, parked outside %d, InPosition %d InVelocity %d\n",
-               what, r->side, r->p.MaxVelocity, r->p.MaxAcceleration, r->p.MaxDeceleration, r->p.Jerk,
-               r->limit_u, U(r), r->side * r->st.Velocity, r->side * r->st.Acceleration, r->past, r->parked_outside, r->last.InPosition, r->last.InVelocity);
+        TestDetail(&tl->end, "%s, side %+.0f: v %.4g a %.4g d %.4g j %.4g | limit %.6g, ended at %.6g v %.4g a %.4g, past %.4g, parked outside %d, InPosition %d InVelocity %d, jerk flips %ld", what, r->side, r->p.MaxVelocity, r->p.MaxAcceleration, r->p.MaxDeceleration, r->p.Jerk,
+               r->limit_u, U(r), r->side * r->st.Velocity, r->side * r->st.Acceleration, r->past, r->parked_outside, r->last.InPosition, r->last.InVelocity, flips);
     }
 }
 
@@ -186,6 +196,8 @@ static void Report(const char *name, const Tally *tl)
     TestRateReport(line, "runs", "never in position outside a limit", "", &tl->parked, 1);
     snprintf(line, sizeof line, "%s end", name);
     TestRateReport(line, "runs", "ended at the limit, on the target, or jogging inwards", "", &tl->end, 1);
+    snprintf(line, sizeof line, "%s still", name);
+    TestRateReport(line, "runs", "standing still where they stand: parked, jerk and acceleration 0", "flips", &tl->still, 1);
     TestRuleRatesReport(name, "runs", &tl->rules, &tl->total);
 }
 
@@ -194,6 +206,7 @@ static void TallyAdd(Tally *sum, const Tally *tl)
     TestRateAdd(&sum->past, &tl->past);
     TestRateAdd(&sum->parked, &tl->parked);
     TestRateAdd(&sum->end, &tl->end);
+    TestRateAdd(&sum->still, &tl->still);
     TestRuleRatesAdd(&sum->rules, &tl->rules);
     TestRulesAdd(&sum->total, &tl->total);
 }
@@ -220,25 +233,28 @@ static MotionLimits RandomParameters(double dt)
     return p;
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
-    TestBegin("test_limits");
-    printf("software limits (1 ms)\n");
+    TestBegin("test_limits", argc, argv);
+    TestTitle("software limits (1 ms)");
     const double dt = 1e-3;
     const double SIDES[2] = { 1.0, -1.0 };
+    const double total = (7.0 * 2.0 * 60.0) + (4.0 * 7.0 * 2.0 * 10.0) + (2.0 * 2.0 * 150.0) + (2.0 * 2.0 * 150.0);       // the old proportions
 
     // behind: the limit moved behind the axis, every kind of command
+    if (TestPart())
     {
         static const char *CMD[7] = { "target beyond", "target between", "target where it stands", "target inside",
                                       "jog outwards", "jog 0", "jog inwards" };
-        TestSeed(11);
         Tally all = { 0 };
+        const long n_cases = TestShare(60.0, total);
         for (int c = 0; c < 7; c++)
         {
             Tally tl = { 0 };
             for (int sd = 0; sd < 2; sd++)
-            for (int i = 0; i < 60; i++)
+            for (long i = 0; i < n_cases; i++)
             {
+                if (!TestCase((c * 2) + sd, i)) continue;
                 const MotionLimits p = RandomParameters(dt);
                 Run r;
                 Init(&r, &p, SIDES[sd], dt);
@@ -271,17 +287,19 @@ int main(void)
     }
 
     // jog: into the limit, the jog changed on the way
+    if (TestPart())
     {
         static const char *WHEN[4] = { "cruising", "as it starts braking", "late in the brake", "standing at the limit" };
         static const char *CMD[7] = { "jog x0.9", "jog x0.5", "jog at MaxVelocity", "jog 0", "jog inwards", "target beyond", "target inside" };
-        TestSeed(12);
         Tally tl = { 0 };
         int missed = 0;
+        const long n_cases = TestShare(10.0, total);
         for (int w = 0; w < 4; w++)
         for (int c = 0; c < 7; c++)
         for (int sd = 0; sd < 2; sd++)
-        for (int i = 0; i < 10; i++)
+        for (long i = 0; i < n_cases; i++)
         {
+            if (!TestCase((((w * 7) + c) * 2) + sd, i)) continue;
             const MotionLimits p = RandomParameters(dt);
             Run r;
             Init(&r, &p, SIDES[sd], dt);
@@ -328,13 +346,15 @@ int main(void)
     }
 
     // turn: running away from the limit and braking hard, then sent to it
+    if (TestPart())
     {
-        TestSeed(13);
         Tally tl = { 0 };
+        const long n_cases = TestShare(150.0, total);
         for (int c = 0; c < 2; c++)
         for (int sd = 0; sd < 2; sd++)
-        for (int i = 0; i < 150; i++)
+        for (long i = 0; i < n_cases; i++)
         {
+            if (!TestCase((c * 2) + sd, i)) continue;
             const MotionLimits p = RandomParameters(dt);
             Run r;
             Init(&r, &p, SIDES[sd], dt);
@@ -359,14 +379,16 @@ int main(void)
     }
 
     // ahead: the limit moved ahead of a running axis
+    if (TestPart())
     {
-        TestSeed(14);
         Tally tl = { 0 };
         int forced = 0;
+        const long n_cases = TestShare(150.0, total);
         for (int c = 0; c < 2; c++)
         for (int sd = 0; sd < 2; sd++)
-        for (int i = 0; i < 150; i++)
+        for (long i = 0; i < n_cases; i++)
         {
+            if (!TestCase((c * 2) + sd, i)) continue;
             const MotionLimits p = RandomParameters(dt);
             Run r;
             Init(&r, &p, SIDES[sd], dt);
@@ -389,5 +411,5 @@ int main(void)
         TEST_INFO("ahead: %d of %ld runs had the limit placed inside the hardest stop (allowed past it, up to that stop)", forced, tl.end.runs);
     }
 
-    return TestDone("test_limits");
+    return TestDone();
 }

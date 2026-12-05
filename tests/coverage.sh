@@ -1,6 +1,6 @@
 #!/bin/sh
 # line and branch coverage of the core over the whole test suite, with gcov. builds an instrumented
-# copy in build-coverage, runs test_all once, and prints what gcov says about TrajectoryGenerator.c;
+# copy in build-coverage, runs quick_test once, and prints what gcov says about TrajectoryGenerator.c;
 # the annotated source marks every line that never ran with #####. gcovr, when installed, adds an
 # HTML report with branches
 set -e
@@ -9,7 +9,7 @@ build="$root/build-coverage"
 cmake -B "$build" -S "$root" -DOTG_COVERAGE=ON -DCMAKE_BUILD_TYPE=Debug > /dev/null
 cmake --build "$build" -j > /dev/null
 find "$build" -name '*.gcda' -delete
-"$build/tests/test_all" > "$build/test_all.txt" || true
+"$build/tests/quick_test" > "$build/quick_test.txt" || true
 obj=$(dirname "$(find "$build" -name 'TrajectoryGenerator.c.gcno' | head -n 1)")
 cd "$obj"
 gcov -b -c TrajectoryGenerator.c.o | sed -n "/TrajectoryGenerator.c'/,/^$/p"

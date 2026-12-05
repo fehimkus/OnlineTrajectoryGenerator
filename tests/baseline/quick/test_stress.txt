@@ -1,0 +1,36 @@
+210 210 0 stress, position, 1-3 triggers: | mm
+210 210 0 stress, position, 1-3 triggers: jerk | x param
+210 210 0 stress, position, 1-3 triggers: acceleration | x param
+210 210 0 stress, position, 1-3 triggers: velocity | x param
+210 210 0 stress, position, 1-3 triggers: kinematics | rel
+210 210 0 stress, position, 1-3 triggers: status | scans
+209 210 0.26709300451458762 stress, position, 4-6 triggers: | mm
+210 210 0 stress, position, 4-6 triggers: jerk | x param
+210 210 0 stress, position, 4-6 triggers: acceleration | x param
+210 210 0 stress, position, 4-6 triggers: velocity | x param
+210 210 0 stress, position, 4-6 triggers: kinematics | rel
+210 210 0 stress, position, 4-6 triggers: status | scans
+273 280 93.007787830368102 stress, position, 7-10 triggers: | mm
+280 280 0 stress, position, 7-10 triggers: jerk | x param
+280 280 0 stress, position, 7-10 triggers: acceleration | x param
+280 280 0 stress, position, 7-10 triggers: velocity | x param
+280 280 0 stress, position, 7-10 triggers: kinematics | rel
+280 280 0 stress, position, 7-10 triggers: status | scans
+90 90 0 stress, velocity, 1-3 triggers: | mm
+90 90 0 stress, velocity, 1-3 triggers: jerk | x param
+90 90 0 stress, velocity, 1-3 triggers: acceleration | x param
+90 90 0 stress, velocity, 1-3 triggers: velocity | x param
+90 90 0 stress, velocity, 1-3 triggers: kinematics | rel
+90 90 0 stress, velocity, 1-3 triggers: status | scans
+90 90 0 stress, velocity, 4-6 triggers: | mm
+90 90 0 stress, velocity, 4-6 triggers: jerk | x param
+90 90 0 stress, velocity, 4-6 triggers: acceleration | x param
+90 90 0 stress, velocity, 4-6 triggers: velocity | x param
+90 90 0 stress, velocity, 4-6 triggers: kinematics | rel
+90 90 0 stress, velocity, 4-6 triggers: status | scans
+120 120 0 stress, velocity, 7-10 triggers: | mm
+120 120 0 stress, velocity, 7-10 triggers: jerk | x param
+120 120 0 stress, velocity, 7-10 triggers: acceleration | x param
+120 120 0 stress, velocity, 7-10 triggers: velocity | x param
+120 120 0 stress, velocity, 7-10 triggers: kinematics | rel
+120 120 0 stress, velocity, 7-10 triggers: status | scans

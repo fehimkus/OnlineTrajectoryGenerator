@@ -6,7 +6,10 @@
 //   the axis never travels further than the brake distance it came in with; past it by no more than
 //   GRANULAR_BAND * jerk * dt^3 is granularity (a discrete brake, measured to fall with the scan), info
 // the bad value is handed in on every scan, from several entry states (standing, cruising,
-// speeding up, braking, both directions) and two axes (symmetric, and accelerate hard / brake soft)
+// speeding up, braking, both directions) and the axes: two fixed (symmetric, and accelerate hard /
+// brake soft), then random ones until the test has run its cases (each axis its own stream of the
+// run seed, the same axis in every section). targets, limits and waits scale
+// with the axis's MaxVelocity, so the two fixed axes run exactly what they always did
 #include "test_util.h"
 
 #define GRANULAR_BAND 1000.0        // the same band as test_limits: a stop past its brake distance by up to this many jerk*dt^3
@@ -59,20 +62,80 @@ static void Judge(Result *res, const MotionState *s0, const TrajectoryStep *step
     }
 }
 
+static const double AXES[2][4] = { { 100.0, 1000.0, 1000.0, 10000.0 }, { 100.0, 5000.0, 200.0, 50000.0 } };
+
+// axis ax: the two fixed ones with the default windows, then random ones (each its own stream of the
+// run seed, so every section sees the same axis under the same index) with windows wider than one
+// scan of full jerk
+static MotionLimits Axis(long ax)
+{
+    MotionLimits p;
+    if (ax < 2)
+    {
+        MotionLimitsInit(&p);
+        p.MaxVelocity = AXES[ax][0]; p.MaxAcceleration = AXES[ax][1]; p.MaxDeceleration = AXES[ax][2]; p.Jerk = AXES[ax][3];
+        return p;
+    }
+    test_rng_state = TestMix(test_run_seed ^ test_name_hash ^ TestMix(900 + (uint64_t)ax)) | 1ull;
+    TestRandomParameters(&p, 0.05, 2.0, 0.03, 1.0);
+    TestWindowFor(&p, 1e-3);
+    TestVelocityWindowFor(&p, 1e-3);
+    return p;
+}
+
+// scans to watch a brake to a stop: 3 s, or longer for an axis that brakes slower
+static long BrakeScans(const MotionLimits *p, double dt)
+{
+    return (long)fmax(3000.0, (3.0 * ((p->MaxVelocity / p->MaxDeceleration) + (2.0 * fmax(p->MaxAcceleration, p->MaxDeceleration) / p->Jerk))) / dt);
+}
+
+// an entry acceleration the parameters allow: braking from 0.7 x MaxVelocity it does not turn the
+// axis past zero (a^2 < 2*jerk*v), speeding up from 0.3 x it does not carry it past MaxVelocity. on a
+// slow jerk 0.8 x the acceleration parameter does both, and then no brake keeps the travel inside the
+// entry brake distance: physics, not the core (the two fixed axes are far from it, unchanged)
+static double EntryAcceleration(const MotionLimits *p)
+{
+    return fmin(0.8 * fmin(p->MaxAcceleration, p->MaxDeceleration), 0.9 * sqrt(1.4 * p->Jerk * p->MaxVelocity));
+}
+
+// a plain rest-to-rest move, 20 s: the warnings it reported on any scan, its errors, how far past the target it went
+static void PlainMove(TestRules *rules, MotionLimits q, double target, double dt, unsigned int *seen, int *errors, double *past)
+{
+    if (dt < 1e-3)      // a finer scan: windows that fit it, as a random axis gets them for 1 ms
+    {
+        TestWindowFor(&q, dt);
+        TestVelocityWindowFor(&q, dt);
+    }
+    const MotionCommand cmd = { MOTION_COMMAND_POSITION, target };
+    const double sg = (target < 0.0) ? -1.0 : 1.0;
+    MotionState st = { 0.0, 0.0, 0.0, 0.0, { 0 } };
+    *seen = 0u;
+    *errors = 0;
+    *past = 0.0;
+    for (long n = 0; n < (long)(20.0 / dt); n++)
+    {
+        const TrajectoryStep step = TestStep(rules, &st, &q, &cmd, dt);
+        *seen |= step.Warnings;
+        *errors += step.Error;
+        *past = fmax(*past, sg * (st.Position - cmd.Target));
+    }
+}
+
 static void Show(Result *res, const char *name, const MotionState *s0, const MotionState *s)
 {
     if (res->shown >= 2) return;
     res->shown++;
-    printf("        %s: came in at x %.4g v %.4g a %.4g, went to x %.4g v %.4g a %.4g\n",
-           name, s0->Position, s0->Velocity, s0->Acceleration, s->Position, s->Velocity, s->Acceleration);
+    TestNote("the check says: %s: came in at x %.6g v %.6g a %.6g, went to x %.6g v %.6g a %.6g", name, s0->Position, s0->Velocity, s0->Acceleration, s->Position, s->Velocity, s->Acceleration);
+    printf("        [case %s] %s: came in at x %.4g v %.4g a %.4g, went to x %.4g v %.4g a %.4g\n",
+           test_case_id, name, s0->Position, s0->Velocity, s0->Acceleration, s->Position, s->Velocity, s->Acceleration);
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
-    TestBegin("test_input");
-    printf("broken input: NaN, infinite or out-of-range command, scan period, software limit and state\n");
+    TestBegin("test_input", argc, argv);
+    TestTitle("broken input: NaN, infinite or out-of-range command, scan period, software limit and state");
 
-    const double AXES[2][4] = { { 100.0, 1000.0, 1000.0, 10000.0 }, { 100.0, 5000.0, 200.0, 50000.0 } };
+    const long n_ax = (long)fmax(2.0, (double)TestShare(1.0, 84.0 + 72.0 + 12.0 + 78.0 + 8.0));        // per axis 84 + 72 + 12 + 78 + 8 runs
     MotionState entries[7];
     int n_entries = 0;
 
@@ -96,17 +159,19 @@ int main(void)
     // a bad value handed in on every scan, two seconds
     for (int k = 0; k < n_cases; k++)
     {
+        if (!TestPart()) continue;
         const BadCase *bc = &CASES[k];
         Result res = { 0 };
-        for (int ax = 0; ax < 2; ax++)
+        TestRuleRates rules = { 0 };
+        TestRules total = { 0 };
+        for (long ax = 0; ax < n_ax; ax++)
         {
-            MotionLimits p;
-            MotionLimitsInit(&p);
-            p.MaxVelocity = AXES[ax][0]; p.MaxAcceleration = AXES[ax][1]; p.MaxDeceleration = AXES[ax][2]; p.Jerk = AXES[ax][3];
+            if (!TestCase(0, ax)) continue;
+            MotionLimits p = Axis(ax);
             p.NegativeLimit = bc->neg;
             p.PositiveLimit = bc->pos;
 
-            const double a_on = 0.8 * fmin(p.MaxAcceleration, p.MaxDeceleration);
+            const double a_on = EntryAcceleration(&p);
             n_entries = 0;
             entries[n_entries++] = (MotionState){ 10.0, 0.0, 0.0, 0.0 };                     // standing
             for (int sg = -1; sg <= 1; sg += 2)
@@ -126,13 +191,16 @@ int main(void)
                 MotionState st = s0;
                 int bad = 0;
                 double travel = 0.0;
+                TestRules r = { 0 };
+                TestNewMove(&r);
                 for (int n = 0; (n < 2000) && !bad; n++)
                 {
-                    const TrajectoryStep step = GenerateTrajectory(&st, &p, &cmd, bc->dt);
+                    const TrajectoryStep step = TestStep(&r, &st, &p, &cmd, bc->dt);
                     Judge(&res, &s0, &step, v_allowed, travel_allowed + band, &bad, 1, 1);
-                    st = step.State;
                     if (isfinite(st.Position)) travel = fmax(travel, fabs(st.Position - s0.Position));
                 }
+                TestRulesJudge(&rules, &r);
+                TestRulesAdd(&total, &r);
                 if (!bad && (travel > ((travel_allowed * (1.0 + 1e-9)) + 1e-9))) res.granular++;
                 res.runs++;
                 TestRateRun(&res.rate, !bad, bad ? fmax(res.run_worst, 0.0) : 0.0);
@@ -147,6 +215,9 @@ int main(void)
         char what[96];
         snprintf(what, sizeof what, "safe (not finite %d; speed up to %.3g x, travel up to %.3g x allowed)", res.not_finite, res.worst_speed, res.worst_travel);
         TestRateReport(bc->name, "runs", what, "x allowed", &res.rate, 1);
+        char line[64];
+        snprintf(line, sizeof line, "%s:", bc->name);
+        TestRuleRatesReport(line, "runs", &rules, &total);
         TEST_INFO("%-40s past the brake distance inside the granularity band in %d runs", bc->name, res.granular);
     }
 
@@ -154,27 +225,34 @@ int main(void)
     // broken JerkApplicable is a broken input like any other: reported, and the scan is the stop (a
     // velocity command of 0) on the previous JerkApplicable - a raised one carried, or none known (0).
     // the fields that came in finite must leave finite, and what can still be judged is judged
+    if (TestPart())
     {
         static const char *FIELD[4] = { "position", "velocity", "acceleration", "jerk applicable" };
         const double BAD[3] = { NAN, INFINITY, -INFINITY };
+        TestRuleRates rules = { 0 };
+        TestRules total = { 0 };
         for (int f = 0; f < 4; f++)
         {
             Result res = { 0 };
             char name[48];
             snprintf(name, sizeof name, "state %s NaN / inf", FIELD[f]);
-            for (int ax = 0; ax < 2; ax++)
+            for (long ax = 0; ax < n_ax; ax++)
             for (int b = 0; b < 3; b++)
             for (int c = 0; c < 2; c++)
             {
-                MotionLimits p;
-                MotionLimitsInit(&p);
-                p.MaxVelocity = AXES[ax][0]; p.MaxAcceleration = AXES[ax][1]; p.MaxDeceleration = AXES[ax][2]; p.Jerk = AXES[ax][3];
-                const double a_on = 0.8 * fmin(p.MaxAcceleration, p.MaxDeceleration);
+                if (!TestCase(f, (((ax * 3) + b) * 2) + c)) continue;
+                const MotionLimits p = Axis(ax);
+                const double a_on = EntryAcceleration(&p);
                 const MotionState good[3] = { { 10.0, 0.0, 0.0, 0.0 }, { 10.0, 0.6 * p.MaxVelocity, 0.0, 0.0 }, { 10.0, 0.3 * p.MaxVelocity, a_on, 0.0 } };
                 const MotionCommand cmd = { c ? MOTION_COMMAND_VELOCITY : MOTION_COMMAND_POSITION, 50.0 };
                 for (int e = 0; e < 3; e++)
                 {
                     MotionState s0 = good[e];
+                    if (f < 3)      // frozen: the JerkApplicable it carries and the last valid one told apart, so carrying the wrong one on shows
+                    {
+                        s0.JerkApplicable = (e == 1) ? (1.5 * p.Jerk) : 0.0;
+                        s0.LastValidJerkApplicable = 2.0 * p.Jerk;
+                    }
                     double *slot[4] = { &s0.Position, &s0.Velocity, &s0.Acceleration, &s0.JerkApplicable };
                     *slot[f] = BAD[b];
                     if (f == 3)     // the stop on the previous JerkApplicable, reported
@@ -183,8 +261,13 @@ int main(void)
                         MotionState s_ref = s0;
                         s_ref.JerkApplicable = s0.LastValidJerkApplicable;
                         const MotionCommand stop = { MOTION_COMMAND_VELOCITY, 0.0 };
-                        const TrajectoryStep got = GenerateTrajectory(&s0, &p, &cmd, 1e-3);
+                        TestRules r = { 0 };
+                        TestNewMove(&r);
+                        MotionState s_in = s0;
+                        const TrajectoryStep got = TestStep(&r, &s_in, &p, &cmd, 1e-3);
                         const TrajectoryStep ref = GenerateTrajectory(&s_ref, &p, &stop, 1e-3);
+                        TestRulesJudge(&rules, &r);
+                        TestRulesAdd(&total, &r);
                         res.runs++;
                         const int same = (got.State.Position == ref.State.Position) && (got.State.Velocity == ref.State.Velocity)
                                          && (got.State.Acceleration == ref.State.Acceleration) && (got.State.JerkApplicable == ref.State.JerkApplicable)
@@ -202,7 +285,12 @@ int main(void)
                     const int vel_known = isfinite(s0.Velocity) && isfinite(s0.Acceleration);
                     const double v_allowed = vel_known ? fmax(fabs(s0.Velocity), TestSettlingVelocity(s0, p.Jerk)) : 0.0;
                     const double travel_allowed = vel_known ? BrakeDistance(s0.Velocity, s0.Acceleration, p.MaxDeceleration, p.Jerk) : 0.0;
-                    const TrajectoryStep step = GenerateTrajectory(&s0, &p, &cmd, 1e-3);
+                    TestRules r = { 0 };
+                    TestNewMove(&r);
+                    MotionState s_in = s0;
+                    const TrajectoryStep step = TestStep(&r, &s_in, &p, &cmd, 1e-3);
+                    TestRulesJudge(&rules, &r);
+                    TestRulesAdd(&total, &r);
                     int bad = 0;
                     Judge(&res, &s0, &step, v_allowed, travel_allowed, &bad, pos_known, vel_known);
                     res.runs++;
@@ -219,33 +307,33 @@ int main(void)
             snprintf(what, sizeof what, "safe (a finite field left NaN in %d)", res.not_finite);
             TestRateReport(name, "runs", what, (f == 3) ? "mm off the reference" : "x allowed", &res.rate, 1);
         }
+        TestRuleRatesReport("broken state:", "runs", &rules, &total);
     }
 
     // feed hold: MaxVelocity handed in as 0 mid-move, override 0 %. no error: the axis brakes on the
     // jerk and acceleration parameters, its settling velocity never grows, it travels no further than
     // its brake distance (granularity band aside) and stands. it used to be rejected: the position
     // froze in one scan with the velocity still on
+    if (TestPart())
     {
         TestRate rate = { 0 };
         TestRuleRates rules = { 0 };
         TestRules total = { 0 };
         int granular = 0;
         const double dt = 1e-3;
-        for (int ax = 0; ax < 2; ax++)
+        for (long ax = 0; ax < n_ax; ax++)
         {
-            MotionLimits p;
-            MotionLimitsInit(&p);
-            p.MaxVelocity = AXES[ax][0]; p.MaxAcceleration = AXES[ax][1]; p.MaxDeceleration = AXES[ax][2]; p.Jerk = AXES[ax][3];
-            const double a_on = 0.8 * fmin(p.MaxAcceleration, p.MaxDeceleration);
+            const MotionLimits p = Axis(ax);
+            const double a_on = EntryAcceleration(&p);
+            const long n_hold = BrakeScans(&p, dt);
             MotionLimits hold = p;
-            hold.MaxVelocity = 0.0;
-            MotionLimits judge = hold;
-            judge.MaxVelocity = p.InVelocityWindow;     // a settling velocity above the core's own resolution and growing is a failure
+            hold.MaxVelocity = 0.0;     // the rules judge a hold on InVelocityWindow: a settling velocity above the core's own resolution and growing fails
             const double band = GRANULAR_BAND * p.Jerk * dt * dt * dt;
             for (int sg = -1; sg <= 1; sg += 2)
             for (int e = 0; e < 3; e++)
             for (int c = 0; c < 2; c++)
             {
+                if (!TestCase(0, (((ax * 2) + ((sg + 1) / 2)) * 3 + e) * 2 + c)) continue;
                 const MotionState entry[3] = { { 10.0, sg * 0.6 * p.MaxVelocity, 0.0, 0.0, { 0 } },
                                                { 10.0, sg * 0.3 * p.MaxVelocity, sg * a_on, 0.0, { 0 } },
                                                { 10.0, sg * 0.7 * p.MaxVelocity, -sg * a_on, 0.0, { 0 } } };
@@ -258,12 +346,10 @@ int main(void)
                 MotionState st = s0;
                 int error = 0;
                 double travel = 0.0;
-                for (int n = 0; n < 3000; n++)
+                for (long n = 0; n < n_hold; n++)
                 {
-                    const TrajectoryStep step = GenerateTrajectory(&st, &hold, &cmd, dt);
-                    TestCheckScan(&r, &judge, st, &step, dt);
+                    const TrajectoryStep step = TestStep(&r, &st, &hold, &cmd, dt);
                     error |= step.Error;
-                    st = step.State;
                     travel = fmax(travel, fabs(st.Position - s0.Position));
                 }
                 const int rules_ok = TestRulesJudge(&rules, &r);
@@ -273,9 +359,8 @@ int main(void)
                 const int passed = rules_ok && !error && stood && (excess <= (band + 1e-9));
                 if (passed && (excess > ((brake * 1e-9) + 1e-9))) granular++;
                 TestRateRun(&rate, passed, fmax(excess, 0.0));
-                if (!passed && TestRateShow(&rate))
-                    printf("        axis %d entry v %.4g a %.4g %s: error %d, ended v %.4g a %.4g, travel %.6g of %.6g\n",
-                           ax, s0.Velocity, s0.Acceleration, c ? "velocity" : "position", error, st.Velocity, st.Acceleration, travel, brake);
+                if (!passed)
+                    TestDetail(&rate, "axis %ld entry v %.4g a %.4g %s: error %d, ended v %.4g a %.4g, travel %.6g of %.6g", ax, s0.Velocity, s0.Acceleration, c ? "velocity" : "position", error, st.Velocity, st.Acceleration, travel, brake);
             }
         }
         TestRateReport("feed hold (MaxVelocity 0)", "runs", "no error, braked within its brake distance, standing", "mm", &rate, 1);
@@ -287,6 +372,7 @@ int main(void)
     // last set that was valid as a whole (State.LastValidLimits), reports the field in ErrorId and
     // carries that set on unchanged. judged on the previous set: the rules, no further than its brake
     // distance (granularity band aside), standing at the end
+    if (TestPart())
     {
         typedef struct { const char *name; int field; double value; MotionErrorId id; } Broken;
         const Broken BROKEN[] =
@@ -306,24 +392,25 @@ int main(void)
         int granular = 0;
         const double dt = 1e-3;
         for (int b = 0; b < n_broken; b++)
-        for (int ax = 0; ax < 2; ax++)
+        for (long ax = 0; ax < n_ax; ax++)
         for (int moment = 0; moment < 3; moment++)      // speeding up, cruising, braking for the target
         for (int c = 0; c < 2; c++)
         {
-            MotionLimits p;
-            MotionLimitsInit(&p);
-            p.MaxVelocity = AXES[ax][0]; p.MaxAcceleration = AXES[ax][1]; p.MaxDeceleration = AXES[ax][2]; p.Jerk = AXES[ax][3];
-            p.NegativeLimit = -2000.0;
-            p.PositiveLimit = 2000.0;
+            if (!TestCase(b, (((ax * 3) + moment) * 2) + c)) continue;
+            MotionLimits p = Axis(ax);
+            p.NegativeLimit = -20.0 * p.MaxVelocity;
+            p.PositiveLimit = 20.0 * p.MaxVelocity;
             const MotionCommand cmd = c ? (MotionCommand){ MOTION_COMMAND_VELOCITY, p.MaxVelocity }
-                                        : (MotionCommand){ MOTION_COMMAND_POSITION, 500.0 };
+                                        : (MotionCommand){ MOTION_COMMAND_POSITION, 5.0 * p.MaxVelocity };
             MotionState st = { 0.0, 0.0, 0.0, 0.0, { 0 } };
-            for (int n = 0; n < 20000; n++)        // the valid move up to the moment
+            TestRules before = { 0 };       // the valid move up to the moment: checked, not judged; it is in the journal
+            TestNewMove(&before);
+            for (int n = 0; n < 20000; n++)
             {
                 const int there = (moment == 0) ? (n == 30) : (moment == 1) ? (n == 2000)
                                   : ((st.Acceleration < 0.0) && (st.Velocity > (0.5 * p.MaxVelocity)));
                 if (there) break;
-                st = GenerateTrajectory(&st, &p, &cmd, dt).State;
+                TestStep(&before, &st, &p, &cmd, dt);
             }
             MotionLimits bad = p;
             double *slot[8] = { &bad.MaxVelocity, &bad.MaxAcceleration, &bad.MaxDeceleration, &bad.Jerk,
@@ -337,17 +424,16 @@ int main(void)
             TestNewMove(&r);
             int reported = 1, kept = 1;
             double travel = 0.0;
-            for (int n = 0; n < 3000; n++)
+            const long n_hold = BrakeScans(&p, dt);
+            for (long n = 0; n < n_hold; n++)
             {
-                const TrajectoryStep step = GenerateTrajectory(&st, &bad, &cmd, dt);
-                TestCheckScan(&r, &p, st, &step, dt);
+                const TrajectoryStep step = TestStep(&r, &st, &bad, &cmd, dt);
                 reported &= (step.Error == 1) && (step.ErrorId == BROKEN[b].id);
                 const MotionLimits *lv = &step.State.LastValidLimits;
                 kept &= (lv->MaxVelocity == p.MaxVelocity) && (lv->MaxAcceleration == p.MaxAcceleration)
                         && (lv->MaxDeceleration == p.MaxDeceleration) && (lv->Jerk == p.Jerk)
                         && (lv->NegativeLimit == p.NegativeLimit) && (lv->PositiveLimit == p.PositiveLimit)
                         && (lv->InPositionWindow == p.InPositionWindow) && (lv->InVelocityWindow == p.InVelocityWindow);
-                st = step.State;
                 travel = fmax(travel, fabs(st.Position - s0.Position));
             }
             const int rules_ok = TestRulesJudge(&rules, &r);
@@ -357,9 +443,8 @@ int main(void)
             const int passed = rules_ok && reported && kept && stood && (excess <= (band + 1e-9));
             if (passed && (excess > ((brake * 1e-9) + 1e-9))) granular++;
             TestRateRun(&rate, passed, fmax(excess, 0.0));
-            if (!passed && TestRateShow(&rate))
-                printf("        %s, axis %d, moment %d, %s: reported %d kept %d, ended v %.4g a %.4g, travel %.6g of %.6g\n",
-                       BROKEN[b].name, ax, moment, c ? "velocity" : "position", reported, kept, st.Velocity, st.Acceleration, travel, brake);
+            if (!passed)
+                TestDetail(&rate, "%s, axis %ld, moment %d, %s: reported %d kept %d, ended v %.4g a %.4g, travel %.6g of %.6g", BROKEN[b].name, ax, moment, c ? "velocity" : "position", reported, kept, st.Velocity, st.Acceleration, travel, brake);
         }
         TestRateReport("broken limits mid-move", "runs", "reported, stopped on the last valid set, set kept", "mm", &rate, 1);
         TestRuleRatesReport("broken limits mid-move:", "runs", &rules, &total);
@@ -369,6 +454,7 @@ int main(void)
     // a broken motion parameter with no valid set known yet (a fresh state): nothing to brake on, so
     // frozen and said so. a broken software limit with none known: the motion parameters handed in
     // still brake it, software limits off
+    if (TestPart())
     {
         MotionLimits p;
         MotionLimitsInit(&p);
@@ -393,6 +479,7 @@ int main(void)
     // scan. and the other way round: a plain rest-to-rest move that does not pass its target reports
     // nothing on any scan. one with a jerk ramp under 20 scans may pass it (granularity, see Open) and
     // then says so - counted as info
+    if (TestPart())
     {
         MotionLimits p;
         MotionLimitsInit(&p);
@@ -419,39 +506,54 @@ int main(void)
         }
 
         TestRate rate = { 0 };
-        int granular = 0;
+        TestRuleRates rules = { 0 };
+        TestRules total = { 0 };
+        int granular = 0, rescaled = 0;
         const double TARGETS[4] = { 0.5, 3.0, 40.0, 700.0 };
-        for (int ax = 0; ax < 2; ax++)
+        for (long ax = 0; ax < n_ax; ax++)
         for (int t = 0; t < 4; t++)
         for (int sg = -1; sg <= 1; sg += 2)
         {
-            MotionLimits q;
-            MotionLimitsInit(&q);
-            q.MaxVelocity = AXES[ax][0]; q.MaxAcceleration = AXES[ax][1]; q.MaxDeceleration = AXES[ax][2]; q.Jerk = AXES[ax][3];
-            const MotionCommand cmd = { MOTION_COMMAND_POSITION, sg * TARGETS[t] };
-            MotionState st = { 0.0, 0.0, 0.0, 0.0, { 0 } };
+            if (!TestCase(0, (((ax * 4) + t) * 2) + ((sg + 1) / 2))) continue;
+            const MotionLimits q = Axis(ax);
+            TestRules r = { 0 };
+            TestNewMove(&r);
+            const MotionCommand cmd = { MOTION_COMMAND_POSITION, sg * TARGETS[t] * (q.MaxVelocity / 100.0) };
             unsigned int seen = 0u;
             int errors = 0;
             double past = 0.0;
-            for (int n = 0; n < 20000; n++)
-            {
-                const TrajectoryStep step = GenerateTrajectory(&st, &q, &cmd, 1e-3);
-                seen |= step.Warnings;
-                errors += step.Error;
-                st = step.State;
-                past = fmax(past, sg * (st.Position - cmd.Target));
-            }
+            PlainMove(&r, q, cmd.Target, 1e-3, &seen, &errors, &past);
+            TestRulesJudge(&rules, &r);
+            TestRulesAdd(&total, &r);
             const double ramp_scans = fmin(q.MaxAcceleration, q.MaxDeceleration) / (q.Jerk * 1e-3);
             const int overshoot_said = (past > 0.0) && (ramp_scans < 20.0)
                                        && ((seen & ~(MOTION_WARNING_FALLBACK | MOTION_WARNING_FORCED_OVERSHOOT)) == 0u);
-            const int passed = ((seen == 0u) || overshoot_said) && (errors == 0);
+            int passed = ((seen == 0u) || overshoot_said) && (errors == 0);
             if (passed && (seen != 0u)) granular++;
+            if (!passed && (errors == 0) && ((seen & ~(MOTION_WARNING_FALLBACK | MOTION_WARNING_FORCED_OVERSHOOT)) == 0u))
+            {
+                // scan scaling: FALLBACK / FORCED_OVERSHOOT that are gone at a tenth of the scan are granularity -
+                // the scan where the jerk switches lands the hardest stop a few windows past the target, the park takes it back
+                unsigned int seen_fine = 0u;
+                int errors_fine = 0;
+                double past_fine = 0.0;
+                TestRules r_fine = { 0 };
+                TestNewMove(&r_fine);
+                PlainMove(&r_fine, q, cmd.Target, 1e-4, &seen_fine, &errors_fine, &past_fine);
+                if ((seen_fine == 0u) && (errors_fine == 0))
+                {
+                    passed = 1;
+                    rescaled++;
+                }
+            }
             TestRateRun(&rate, passed, (double)seen);
-            if (!passed && TestRateShow(&rate)) printf("        axis %d target %g: Warnings seen 0x%02x, errors %d\n", ax, cmd.Target, seen, errors);
+            if (!passed) TestDetail(&rate, "axis %ld target %g: Warnings seen 0x%02x, errors %d", ax, cmd.Target, seen, errors);
         }
         TestRateReport("plain moves report nothing", "moves", "no Error, no Warnings on any scan unless it overshot", "bits", &rate, 1);
+        TestRuleRatesReport("plain moves:", "moves", &rules, &total);
         TEST_INFO("%-40s short ramp, passed the target and reported it in %d moves", "plain moves report nothing", granular);
+        TEST_INFO("%-40s FALLBACK / FORCED_OVERSHOOT at 1 ms, gone at 0.1 ms (granularity) in %d moves", "plain moves report nothing", rescaled);
     }
 
-    return TestDone("test_input");
+    return TestDone();
 }

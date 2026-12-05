@@ -1,0 +1,63 @@
+200 200 0 ordinary | 
+190 200 39.833366839021494 ordinary | mm
+100 100 0 ordinary: jerk | x param
+100 100 0 ordinary: acceleration | x param
+100 100 0 ordinary: velocity | x param
+100 100 0 ordinary: kinematics | rel
+100 100 0 ordinary: status | scans
+200 200 0 accelerates hard, brakes soft | 
+151 200 0.36554379550789129 accelerates hard, brakes soft | mm
+100 100 0 accelerates hard, brakes soft: jerk | x param
+100 100 0 accelerates hard, brakes soft: acceleration | x param
+100 100 0 accelerates hard, brakes soft: velocity | x param
+100 100 0 accelerates hard, brakes soft: kinematics | rel
+100 100 0 accelerates hard, brakes soft: status | scans
+200 200 0 accelerates soft, brakes hard | 
+197 200 0.023315328529122326 accelerates soft, brakes hard | mm
+100 100 0 accelerates soft, brakes hard: jerk | x param
+100 100 0 accelerates soft, brakes hard: acceleration | x param
+100 100 0 accelerates soft, brakes hard: velocity | x param
+100 100 0 accelerates soft, brakes hard: kinematics | rel
+100 100 0 accelerates soft, brakes hard: status | scans
+200 200 0 slow, long ramps | 
+199 200 103.18393100696308 slow, long ramps | mm
+100 100 0 slow, long ramps: jerk | x param
+100 100 0 slow, long ramps: acceleration | x param
+100 100 0 slow, long ramps: velocity | x param
+100 100 0 slow, long ramps: kinematics | rel
+100 100 0 slow, long ramps: status | scans
+200 200 0 fast, 10-scan jerk ramp | 
+186 200 0.56674906921381307 fast, 10-scan jerk ramp | mm
+100 100 0 fast, 10-scan jerk ramp: jerk | x param
+100 100 0 fast, 10-scan jerk ramp: acceleration | x param
+100 100 0 fast, 10-scan jerk ramp: velocity | x param
+100 100 0 fast, 10-scan jerk ramp: kinematics | rel
+100 100 0 fast, 10-scan jerk ramp: status | scans
+250 250 0 grid of 144 axes, MaxVelocity 1 | 
+244 250 0.0074664168740170567 grid of 144 axes, MaxVelocity 1 | mm
+125 125 0 grid of 144 axes, MaxVelocity 1: jerk | x param
+125 125 0 grid of 144 axes, MaxVelocity 1: acceleration | x param
+125 125 0 grid of 144 axes, MaxVelocity 1: velocity | x param
+125 125 0 grid of 144 axes, MaxVelocity 1: kinematics | rel
+125 125 0 grid of 144 axes, MaxVelocity 1: status | scans
+250 250 0 grid of 144 axes, MaxVelocity 10 | 
+234 250 0.074664168625531602 grid of 144 axes, MaxVelocity 10 | mm
+125 125 0 grid of 144 axes, MaxVelocity 10: jerk | x param
+125 125 0 grid of 144 axes, MaxVelocity 10: acceleration | x param
+125 125 0 grid of 144 axes, MaxVelocity 10: velocity | x param
+125 125 0 grid of 144 axes, MaxVelocity 10: kinematics | rel
+125 125 0 grid of 144 axes, MaxVelocity 10: status | scans
+250 250 0 grid of 144 axes, MaxVelocity 100 | 
+228 250 0.74673732950350313 grid of 144 axes, MaxVelocity 100 | mm
+125 125 0 grid of 144 axes, MaxVelocity 100: jerk | x param
+125 125 0 grid of 144 axes, MaxVelocity 100: acceleration | x param
+125 125 0 grid of 144 axes, MaxVelocity 100: velocity | x param
+125 125 0 grid of 144 axes, MaxVelocity 100: kinematics | rel
+125 125 0 grid of 144 axes, MaxVelocity 100: status | scans
+250 250 0 grid of 144 axes, MaxVelocity 1000 | 
+227 250 7.4664168768067611 grid of 144 axes, MaxVelocity 1000 | mm
+125 125 0 grid of 144 axes, MaxVelocity 1000: jerk | x param
+125 125 0 grid of 144 axes, MaxVelocity 1000: acceleration | x param
+125 125 0 grid of 144 axes, MaxVelocity 1000: velocity | x param
+125 125 0 grid of 144 axes, MaxVelocity 1000: kinematics | rel
+125 125 0 grid of 144 axes, MaxVelocity 1000: status | scans

@@ -1,13 +1,10 @@
 # the whole test suite under -O0 / -O1 / -O3 / -march=native and clang must print what the -O2
-# build prints, digit for digit (tests/matrix.sh). runs here after every push, not by hand.
+# build prints, digit for digit (tests/matrix.sh). runs here when started by hand from the Actions tab.
 # red: some configuration computes something else
 name: compile matrix
 
 on:
-  push:
-    branches: [main]
-  pull_request:
-  workflow_dispatch:
+  workflow_dispatch:      # by hand only (Actions minutes are paid): Actions tab, "Run workflow"
 
 concurrency:
   group: matrix-${{ github.ref }}

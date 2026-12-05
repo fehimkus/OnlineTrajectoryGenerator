@@ -19,7 +19,8 @@
 // NaN, it never stops past its target or a limit by more than the hardest stop at the last change
 // already carried it (that much is forced, and counted apart), it is never in position outside a
 // limit, and it settles. a move that ever ran a jerk ramp under 20 scans is in the granularity
-// regime: what it overshoots there is counted apart too, not failed
+// regime: what it overshoots there is counted apart too, not failed. every variant is a part, its
+// moves split evenly between up and down (or all four random)
 #ifndef TEST_RANDOM_H
 #define TEST_RANDOM_H
 
@@ -86,10 +87,9 @@ static double Effective(const MotionLimits *p, const MotionCommand *cmd, const M
 
 // how far past the target, and past each limit, the hardest stop from here already goes - or the
 // axis itself, when a limit was moved past it
-static void Forced(const MotionState *st, const MotionLimits *p, double goal, int limits_on, double *over, double *breach)
+static void Forced(const MotionState *st, const MotionLimits *p, double goal, double side0, int limits_on, double *over, double *breach)
 {
-    const double dist = fabs(goal - st->Position);
-    *over = fmax(*over, TestStopReach(st, p, goal) - dist);
+    *over = fmax(*over, TestStopPast(st, p, goal, (side0 > 0.0) ? 1.0 : -1.0));
     if (limits_on)
     {
         const double up = st->Position + TestStopReach(st, p, st->Position + 1e9);       // the stop if it ran on upwards
@@ -112,7 +112,7 @@ static void VelocitySegment(const MotionState *st, const MotionLimits *p, const 
     *over = 0.0;
 }
 
-static void RunMove(Score *sc, int param, int kind, int variant, int index)
+static void RunMove(Score *sc, int param, int kind, int variant)
 {
     const double dt = 1e-3;
     MotionLimits base;
@@ -149,7 +149,7 @@ static void RunMove(Score *sc, int param, int kind, int variant, int index)
     double goal = Effective(&p, &cmd, &st, limits_on);
     double side0 = st.Position - goal;
     double allowed_over = 0.0, allowed_breach = 0.0;
-    Forced(&st, &p, goal, limits_on, &allowed_over, &allowed_breach);
+    Forced(&st, &p, goal, side0, limits_on, &allowed_over, &allowed_breach);
     double over = 0.0, breach = 0.0;
     int nan = 0, inpos_outside = 0, short_ramp = ShortRamp(&p, dt), settled = 0, swinging = 0;
     long changes = 0;
@@ -211,7 +211,7 @@ static void RunMove(Score *sc, int param, int kind, int variant, int index)
                     allowed_over = 0.0;
                 }
             }
-            Forced(&st, &p, goal, limits_on, &allowed_over, &allowed_breach);
+            Forced(&st, &p, goal, side0, limits_on, &allowed_over, &allowed_breach);
             const long step_len = fib_a;
             fib_a = fib_b;
             fib_b = step_len + fib_b;
@@ -227,14 +227,11 @@ static void RunMove(Score *sc, int param, int kind, int variant, int index)
                 if (v_over > v_seen) { v_seen = v_over; v_seen_forced = v_forced; }
                 VelocitySegment(&st, &p, &cmd, &v_cmd, &v_way, &v_forced, &v_over);
             }
-            Forced(&st, &p, goal, limits_on, &allowed_over, &allowed_breach);
+            Forced(&st, &p, goal, side0, limits_on, &allowed_over, &allowed_breach);
         }
 
-        const MotionState s0 = st;
-        const TrajectoryStep step = GenerateTrajectory(&st, &p, &cmd, dt);
-        st = step.State;
-        TestCheckScan(&mr, &p, s0, &step, dt);
-        if (!isfinite(st.Position) || !isfinite(st.Velocity) || !isfinite(st.Acceleration)) { nan = 1; break; }
+        const TrajectoryStep step = TestStep(&mr, &st, &p, &cmd, dt);
+        if (!TestStateFinite(&st)) { nan = 1; break; }
 
         if (!jog && !velmode && ((side0 * (st.Position - goal)) < 0.0)) over = fmax(over, fabs(st.Position - goal));     // crossed to the other side of where it stops
         if (velmode) v_over = fmax(v_over, v_way * (st.Velocity - v_cmd));
@@ -255,8 +252,10 @@ static void RunMove(Score *sc, int param, int kind, int variant, int index)
             }
             if (budget < 0)
             {
+                // the way to the goal, and - from a brake that still runs away from it - out and back
                 const double speed = jog ? fmin(p.MaxVelocity, fabs(cmd.Target)) : p.MaxVelocity;
-                budget = n + (long)(((velmode ? 0.0 : (fabs(goal - st.Position) / speed))
+                const double away = velmode ? 0.0 : fmax(0.0, -TestStopReach(&st, &p, goal));
+                budget = n + (long)(((velmode ? 0.0 : ((fabs(goal - st.Position) + (2.0 * away)) / speed))
                                      + (20.0 * p.MaxVelocity / fmin(p.MaxAcceleration, p.MaxDeceleration))
                                      + (20.0 * fmax(p.MaxAcceleration, p.MaxDeceleration) / p.Jerk) + 30.0) / dt);
             }
@@ -268,7 +267,7 @@ static void RunMove(Score *sc, int param, int kind, int variant, int index)
         }
     }
 
-    const double tol = p.InPositionWindow;
+    const double tol = TestPastTol(&p);
     if (velmode)
     {
         v_free = fmax(v_free, v_over - v_forced - p.InVelocityWindow);
@@ -292,36 +291,39 @@ static void RunMove(Score *sc, int param, int kind, int variant, int index)
     TestRulesAdd(&sc->total, &mr);
     sc->changes += changes;
 
-    if (!passed && TestRateShow(&sc->moves))
+    if (!passed)
     {
-        printf("        %s %s, %s, move %d: base v %.4g a %.4g d %.4g j %.4g, %ld changes | rules %s, NaN %d, past target %.4g (forced %.4g), past limit %.4g (forced %.4g), in position outside %d, settled %d%s\n",
-               PARAM_NAME[param], (kind == K_UP) ? "up" : ((kind == K_DOWN) ? "down" : "random"), VARIANT_NAME[variant], index,
+        TestDetail(&sc->moves, "%s %s, %s: base v %.4g a %.4g d %.4g j %.4g, %ld changes | rules %s, NaN %d, past target %.4g (forced %.4g), past limit %.4g (forced %.4g), in position outside %d, settled %d%s", PARAM_NAME[param], (kind == K_UP) ? "up" : ((kind == K_DOWN) ? "down" : "random"), VARIANT_NAME[variant],
                base.MaxVelocity, base.MaxAcceleration, base.MaxDeceleration, base.Jerk, changes, rules_ok ? "ok" : "broken", nan,
                over, allowed_over, breach, allowed_breach, inpos_outside, settled, swinging ? " (neither parked nor at the limit)" : "");
         if (velmode) printf("          velocity: past the command by %.4g mm/s (forced %.4g), unforced %.4g\n", v_seen, v_seen_forced, v_free);
     }
 }
 
-// one parameter up and down, or all four random, each six ways; moves per scenario and variant
-static int RandomParameterTest(int param, int moves, const char *name_of_test)
+// one parameter up and down, or all four random, each six ways; the test's moves split evenly
+static int RandomParameterTest(int param, const char *name_of_test, int argc, char **argv)
 {
-    TestBegin(name_of_test);
-    printf("%s: random %s on a Fibonacci clock (1, 1, 2, 3, 5 ... scans apart, x0.01 .. x100 of the base, 1 ms)\n",
-           name_of_test, PARAM_NAME[param]);
-
-    TestRate all_moves = { 0 };
-    long changes = 0, scans = 0;
+    TestBegin(name_of_test, argc, argv);
+    TestTitle("%s: random %s on a Fibonacci clock (1, 1, 2, 3, 5 ... scans apart, x0.01 .. x100 of the base, 1 ms)",
+              name_of_test, PARAM_NAME[param]);
+    const int kinds = (param == P_ALL) ? 1 : 2;
 
     for (int v = 0; v < N_VARIANTS; v++)
     {
+        if (!TestPart()) continue;
         TestRuleRates var_rules = { 0 };
         TestRules var_total = { 0 };
+        long changes = 0, moves_run = 0;
         for (int kind = 0; kind < 3; kind++)
         {
             if ((param == P_ALL) != (kind == K_ALL)) continue;     // one parameter up or down, or all four random
             Score sc = { 0 };
-            TestSeed(5000 + (uint64_t)((v * 100) + (param * 10) + kind));
-            for (int i = 0; i < moves; i++) RunMove(&sc, param, kind, v, i);
+            const long n = TestShare(1.0, (double)(N_VARIANTS * kinds));
+            for (long i = 0; i < n; i++)
+            {
+                if (!TestCase(kind, i)) continue;
+                RunMove(&sc, param, kind, v);
+            }
 
             char name[80];
             snprintf(name, sizeof name, "%s, %s %s", VARIANT_NAME[v], PARAM_NAME[param],
@@ -329,19 +331,16 @@ static int RandomParameterTest(int param, int moves, const char *name_of_test)
             TestRateReport(name, "moves", "", (v == V_VELOCITY) ? "mm/s past the command" : "mm past target or limit", &sc.moves, 1);
             TestRuleRatesAdd(&var_rules, &sc.rules);
             TestRulesAdd(&var_total, &sc.total);
-            TestRateAdd(&all_moves, &sc.moves);
             changes += sc.changes;
+            moves_run += sc.moves.runs;
         }
         char name[48];
         snprintf(name, sizeof name, "%s:", VARIANT_NAME[v]);
         TestRuleRatesReport(name, "moves", &var_rules, &var_total);
-        scans += var_total.scans;
+        TEST_INFO("%-40s %ld moves, %ld parameter changes, %ld scans", name, moves_run, changes, var_total.scans);
     }
 
-    TEST_INFO("%ld moves, %ld parameter changes, %ld scans", all_moves.runs, changes, scans);
-    TestRateReport("every move", "moves", "", "mm past target or limit", &all_moves, 1);
-
-    return TestDone(name_of_test);
+    return TestDone();
 }
 
 #endif

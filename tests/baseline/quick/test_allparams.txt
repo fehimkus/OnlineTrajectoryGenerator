@@ -1,0 +1,36 @@
+167 167 0 plain, all four random | mm past target or limit
+167 167 0 plain: jerk | x param
+167 167 0 plain: acceleration | x param
+167 167 0 plain: velocity | x param
+167 167 0 plain: kinematics | rel
+167 167 0 plain: status | scans
+167 167 0 limits, all four random | mm past target or limit
+167 167 0 limits: jerk | x param
+167 167 0 limits: acceleration | x param
+167 167 0 limits: velocity | x param
+167 167 0 limits: kinematics | rel
+167 167 0 limits: status | scans
+167 167 0 limits+commands, all four random | mm past target or limit
+167 167 0 limits+commands: jerk | x param
+167 167 0 limits+commands: acceleration | x param
+167 167 0 limits+commands: velocity | x param
+167 167 0 limits+commands: kinematics | rel
+167 167 0 limits+commands: status | scans
+167 167 0 jog, all four random | mm past target or limit
+167 167 0 jog: jerk | x param
+167 167 0 jog: acceleration | x param
+167 167 0 jog: velocity | x param
+167 167 0 jog: kinematics | rel
+167 167 0 jog: status | scans
+165 167 0 moving limits, all four random | mm past target or limit
+167 167 0 moving limits: jerk | x param
+167 167 0 moving limits: acceleration | x param
+165 167 0.35390791359083074 moving limits: velocity | x param
+167 167 0 moving limits: kinematics | rel
+167 167 0 moving limits: status | scans
+167 167 0 velocity, all four random | mm/s past the command
+167 167 0 velocity: jerk | x param
+167 167 0 velocity: acceleration | x param
+167 167 0 velocity: velocity | x param
+167 167 0 velocity: kinematics | rel
+167 167 0 velocity: status | scans

@@ -1,0 +1,49 @@
+3 3 0 review cases | x param
+3 3 0 review cases: jerk | x param
+3 3 0 review cases: acceleration | x param
+3 3 0 review cases: velocity | x param
+3 3 0 review cases: kinematics | rel
+3 3 0 review cases: status | scans
+133 133 0 slow axes, 1 ms: moves | mm
+133 133 0 slow axes, 1 ms: parked | 
+133 133 0 slow axes, 1 ms: jerk | x param
+133 133 0 slow axes, 1 ms: acceleration | x param
+133 133 0 slow axes, 1 ms: velocity | x param
+133 133 0 slow axes, 1 ms: kinematics | rel
+133 133 0 slow axes, 1 ms: status | scans
+198 200 0.00013631867813401755 ordinary axes, 1 ms: moves | mm
+200 200 0 ordinary axes, 1 ms: parked | 
+200 200 0 ordinary axes, 1 ms: jerk | x param
+200 200 0 ordinary axes, 1 ms: acceleration | x param
+200 200 0 ordinary axes, 1 ms: velocity | x param
+200 200 0 ordinary axes, 1 ms: kinematics | rel
+200 200 0 ordinary axes, 1 ms: status | scans
+50 50 0 ordinary axes, 0.1 ms: moves | mm
+50 50 0 ordinary axes, 0.1 ms: parked | 
+50 50 0 ordinary axes, 0.1 ms: jerk | x param
+50 50 0 ordinary axes, 0.1 ms: acceleration | x param
+50 50 0 ordinary axes, 0.1 ms: velocity | x param
+50 50 0 ordinary axes, 0.1 ms: kinematics | rel
+50 50 0 ordinary axes, 0.1 ms: status | scans
+212 267 0.41465450197790688 everything, ramps to 5 ms, 1 ms: moves | mm
+267 267 0 everything, ramps to 5 ms, 1 ms: parked | 
+267 267 0 everything, ramps to 5 ms, 1 ms: jerk | x param
+267 267 0 everything, ramps to 5 ms, 1 ms: acceleration | x param
+267 267 0 everything, ramps to 5 ms, 1 ms: velocity | x param
+267 267 0 everything, ramps to 5 ms, 1 ms: kinematics | rel
+267 267 0 everything, ramps to 5 ms, 1 ms: status | scans
+100 100 0 mirror | mm, mm/s or mm/s^2
+200 200 0 velocity commands | mm/s
+200 200 0 velocity commands: jerk | x param
+200 200 0 velocity commands: acceleration | x param
+200 200 0 velocity commands: velocity | x param
+200 200 0 velocity commands: kinematics | rel
+200 200 0 velocity commands: status | scans
+50 50 0 pure: interleaved with other axes | 
+50 50 0 pure: inputs untouched | 
+18 18 0 unusable parameters or scan period | mm
+18 18 0 unusable parameters or scan period: jerk | x param
+18 18 0 unusable parameters or scan period: acceleration | x param
+18 18 0 unusable parameters or scan period: velocity | x param
+18 18 0 unusable parameters or scan period: kinematics | rel
+18 18 0 unusable parameters or scan period: status | scans

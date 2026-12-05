@@ -1,0 +1,36 @@
+64610 64610 0 behind: past a limit | mm
+64610 64610 0 behind: in position | 
+64610 64610 0 behind: end | 
+46150 46150 0 behind: still | flips
+64610 64610 0 behind: jerk | x param
+64610 64610 0 behind: acceleration | x param
+64610 64610 0 behind: velocity | x param
+64610 64610 0 behind: kinematics | rel
+64610 64610 0 behind: status | scans
+43064 43064 0 jog: past a limit | mm
+43064 43064 0 jog: in position | 
+42995 43064 0 jog: end | 
+30757 30760 1 jog: still | flips
+43064 43064 0 jog: jerk | x param
+43064 43064 0 jog: acceleration | x param
+43064 43064 0 jog: velocity | x param
+43064 43064 0 jog: kinematics | rel
+43064 43064 0 jog: status | scans
+46152 46152 0 turn: past a limit | mm
+46152 46152 0 turn: in position | 
+46151 46152 0 turn: end | 
+46152 46152 0 turn: still | flips
+46152 46152 0 turn: jerk | x param
+46152 46152 0 turn: acceleration | x param
+46152 46152 0 turn: velocity | x param
+46152 46152 0 turn: kinematics | rel
+46152 46152 0 turn: status | scans
+46152 46152 0 ahead: past a limit | mm
+46152 46152 0 ahead: in position | 
+46152 46152 0 ahead: end | 
+46152 46152 0 ahead: still | flips
+46152 46152 0 ahead: jerk | x param
+46152 46152 0 ahead: acceleration | x param
+46152 46152 0 ahead: velocity | x param
+46152 46152 0 ahead: kinematics | rel
+46152 46152 0 ahead: status | scans

@@ -1,5 +1,5 @@
 #!/bin/sh
-# the same tests under other optimisation levels (and clang, when installed). the tests are
+# the same tests under other optimisation levels (and clang, when installed). quick_test is
 # deterministic, so every report has to come out the same as the Release build's, digit for digit;
 # a difference means the arithmetic is not what the formulas say (contraction, reassociation, x87).
 # prints per configuration whether its reports match, and the first differing lines if not.
@@ -13,7 +13,7 @@ run() {      # name, C compiler, release flags
     dir="$out/$1"
     cmake -B "$dir" -S "$root" -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER="$2" -DCMAKE_C_FLAGS_RELEASE="$3" > /dev/null
     cmake --build "$dir" -j > /dev/null
-    "$dir/tests/test_all" | grep -v ' s$' | grep -v ' s)$' > "$out/$1.txt" || true
+    "$dir/tests/quick_test" | grep -v ' s$' | grep -v ' s)$' | grep -v 'parts at once$' | grep -v '^  failure details' > "$out/$1.txt" || true
 }
 
 run reference cc "-O2"

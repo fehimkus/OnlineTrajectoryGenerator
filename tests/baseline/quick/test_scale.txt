@@ -1,0 +1,34 @@
+182 182 0 far from zero, +-1000 mm | mm
+182 182 0 far from zero, +-1000 mm, drift | mm off the move
+182 182 0 far from zero, +-1000 mm: jerk | x param
+182 182 0 far from zero, +-1000 mm: acceleration | x param
+182 182 0 far from zero, +-1000 mm: velocity | x param
+182 182 0 far from zero, +-1000 mm: kinematics | rel
+182 182 0 far from zero, +-1000 mm: status | scans
+182 182 0 far from zero, +-1e+06 mm | mm
+182 182 0 far from zero, +-1e+06 mm, drift | mm off the move
+182 182 0 far from zero, +-1e+06 mm: jerk | x param
+182 182 0 far from zero, +-1e+06 mm: acceleration | x param
+182 182 0 far from zero, +-1e+06 mm: velocity | x param
+182 182 0 far from zero, +-1e+06 mm: kinematics | rel
+182 182 0 far from zero, +-1e+06 mm: status | scans
+182 182 0 far from zero, +-1e+09 mm | mm
+164 182 0.0010471409139327648 far from zero, +-1e+09 mm, drift | mm off the move
+182 182 0 far from zero, +-1e+09 mm: jerk | x param
+182 182 0 far from zero, +-1e+09 mm: acceleration | x param
+182 182 0 far from zero, +-1e+09 mm: velocity | x param
+182 182 0 far from zero, +-1e+09 mm: kinematics | rel
+182 182 0 far from zero, +-1e+09 mm: status | scans
+13 91 1.049613962309536 1e12 mm (rounding past the window) | mm off the move
+182 182 0 units x1e-6, x1e-3 | of its length
+182 182 0 units x1e-6, x1e-3: jerk | x param
+182 182 0 units x1e-6, x1e-3: acceleration | x param
+182 182 0 units x1e-6, x1e-3: velocity | x param
+182 182 0 units x1e-6, x1e-3: kinematics | rel
+182 182 0 units x1e-6, x1e-3: status | scans
+182 182 0 units x1e3, x1e6 | of its length
+182 182 0 units x1e3, x1e6: jerk | x param
+182 182 0 units x1e3, x1e6: acceleration | x param
+182 182 0 units x1e3, x1e6: velocity | x param
+182 182 0 units x1e3, x1e6: kinematics | rel
+182 182 0 units x1e3, x1e6: status | scans

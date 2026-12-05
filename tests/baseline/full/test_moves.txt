@@ -1,0 +1,49 @@
+3 3 0 review cases | x param
+3 3 0 review cases: jerk | x param
+3 3 0 review cases: acceleration | x param
+3 3 0 review cases: velocity | x param
+3 3 0 review cases: kinematics | rel
+3 3 0 review cases: status | scans
+26667 26667 0 slow axes, 1 ms: moves | mm
+26667 26667 0 slow axes, 1 ms: parked | 
+26667 26667 0 slow axes, 1 ms: jerk | x param
+26667 26667 0 slow axes, 1 ms: acceleration | x param
+26667 26667 0 slow axes, 1 ms: velocity | x param
+26667 26667 0 slow axes, 1 ms: kinematics | rel
+26667 26667 0 slow axes, 1 ms: status | scans
+39990 40000 0.0046059765700192656 ordinary axes, 1 ms: moves | mm
+40000 40000 0 ordinary axes, 1 ms: parked | 
+40000 40000 0 ordinary axes, 1 ms: jerk | x param
+40000 40000 0 ordinary axes, 1 ms: acceleration | x param
+40000 40000 0 ordinary axes, 1 ms: velocity | x param
+40000 40000 0 ordinary axes, 1 ms: kinematics | rel
+40000 40000 0 ordinary axes, 1 ms: status | scans
+10000 10000 0 ordinary axes, 0.1 ms: moves | mm
+10000 10000 0 ordinary axes, 0.1 ms: parked | 
+10000 10000 0 ordinary axes, 0.1 ms: jerk | x param
+10000 10000 0 ordinary axes, 0.1 ms: acceleration | x param
+10000 10000 0 ordinary axes, 0.1 ms: velocity | x param
+10000 10000 0 ordinary axes, 0.1 ms: kinematics | rel
+10000 10000 0 ordinary axes, 0.1 ms: status | scans
+41976 53333 1.5686970731579777 everything, ramps to 5 ms, 1 ms: moves | mm
+53333 53333 0 everything, ramps to 5 ms, 1 ms: parked | 
+53333 53333 0 everything, ramps to 5 ms, 1 ms: jerk | x param
+53333 53333 0 everything, ramps to 5 ms, 1 ms: acceleration | x param
+53333 53333 0 everything, ramps to 5 ms, 1 ms: velocity | x param
+53333 53333 0 everything, ramps to 5 ms, 1 ms: kinematics | rel
+53333 53333 0 everything, ramps to 5 ms, 1 ms: status | scans
+20000 20000 0 mirror | mm, mm/s or mm/s^2
+40000 40000 0 velocity commands | mm/s
+40000 40000 0 velocity commands: jerk | x param
+40000 40000 0 velocity commands: acceleration | x param
+40000 40000 0 velocity commands: velocity | x param
+40000 40000 0 velocity commands: kinematics | rel
+40000 40000 0 velocity commands: status | scans
+10000 10000 0 pure: interleaved with other axes | 
+10000 10000 0 pure: inputs untouched | 
+18 18 0 unusable parameters or scan period | mm
+18 18 0 unusable parameters or scan period: jerk | x param
+18 18 0 unusable parameters or scan period: acceleration | x param
+18 18 0 unusable parameters or scan period: velocity | x param
+18 18 0 unusable parameters or scan period: kinematics | rel
+18 18 0 unusable parameters or scan period: status | scans

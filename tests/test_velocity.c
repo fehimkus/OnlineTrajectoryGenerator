@@ -72,11 +72,8 @@ static Run RunVelocity(const MotionLimits *base, MotionState st, double cmd1, do
             t_landed = -1.0;
         }
         const double h = (mode == DT_JITTER_MILD) ? (dt * (0.5 + TestUniform())) : ((mode == DT_JITTER_HARSH) ? (dt * TestLogUniform(0.1, 3.0)) : dt);
-        const MotionState s0 = st;
-        const TrajectoryStep step = GenerateTrajectory(&st, &p, &cmd, h);
-        st = step.State;
+        const TrajectoryStep step = TestStep(&r.rules, &st, &p, &cmd, h);
         t += h;
-        TestCheckScan(&r.rules, &p, s0, &step, h);
         if (!isfinite(st.Velocity) || !isfinite(st.Acceleration)) { r.nan = 1; break; }
         if (switched || (switch_at < 0.0)) r.over = fmax(r.over, way * (st.Velocity - cmd.Target));
 
@@ -95,7 +92,7 @@ static Run RunVelocity(const MotionLimits *base, MotionState st, double cmd1, do
     return r;
 }
 
-static void Judge(TestRate *rate, TestRuleRates *rules, TestRules *total, const char *name, int i, const MotionLimits *p,
+static void Judge(TestRate *rate, TestRuleRates *rules, TestRules *total, const char *name, const MotionLimits *p,
                   const Run *r, double forced, double vwin, double t_hi, double t_lo, int timed)
 {
     const int rules_ok = TestRulesJudge(rules, &r->rules);
@@ -107,29 +104,28 @@ static void Judge(TestRate *rate, TestRuleRates *rules, TestRules *total, const 
     const int time_ok = !timed || (landed && (r->t_land <= t_hi) && (r->t_land >= t_lo));
     const int passed = rules_ok && !r->nan && landed && (over <= 0.0) && time_ok;
     TestRateRun(rate, passed, (over > 0.0) ? over : (timed && landed ? fmax(0.0, (r->t_land - t_hi) / t_hi) : 0.0));
-    if (!passed && TestRateShow(rate))
+    if (!passed)
     {
-        printf("        %s run %d: v %.4g a %.4g d %.4g j %.4g | landed %d (at %.5f s, allowed %.5f .. %.5f), held %d, past the command %.3g mm/s (forced %.3g), rules %s, NaN %d\n",
-               name, i, p->MaxVelocity, p->MaxAcceleration, p->MaxDeceleration, p->Jerk, r->t_land > 0.0, r->t_land, t_lo, t_hi, r->held, r->over, forced,
+        TestDetail(rate, "%s: v %.4g a %.4g d %.4g j %.4g | landed %d (at %.5f s, allowed %.5f .. %.5f), held %d, past the command %.3g mm/s (forced %.3g), rules %s, NaN %d", name, p->MaxVelocity, p->MaxAcceleration, p->MaxDeceleration, p->Jerk, r->t_land > 0.0, r->t_land, t_lo, t_hi, r->held, r->over, forced,
                rules_ok ? "ok" : "broken", r->nan);
     }
 }
 
 // same sign changes, timed against the closed form
-static void SameSign(const char *name, uint64_t seed, double dt)
+static void SameSign(const char *name, double dt, long changes)
 {
     TestRate rate = { 0 };
     TestRuleRates rules = { 0 };
     TestRules total = { 0 };
     double worst = 1.0;
-    TestSeed(seed);
 
-    for (int i = 0; i < 600; i++)
+    for (long i = 0; i < changes; i++)
     {
+        if (!TestCase(0, i)) continue;
         MotionLimits p;
         TestRandomParameters(&p, 0.05, 3.0, 0.03, 2.0);
         const double sgn = TestSign();
-        const int kind = i % 4;         // standing -> v, v -> standing, v -> faster, v -> slower
+        const int kind = (int)(i % 4);         // standing -> v, v -> standing, v -> faster, v -> slower
         double v0 = 0.0, v1 = 0.0;
         if (kind == 0) { v0 = 0.0; v1 = TestLogUniform(0.01, 1.0) * p.MaxVelocity; }
         if (kind == 1) { v0 = TestLogUniform(0.01, 1.0) * p.MaxVelocity; v1 = 0.0; }
@@ -158,7 +154,7 @@ static void SameSign(const char *name, uint64_t seed, double dt)
         MotionLimits pw = p;
         TestVelocityWindowFor(&pw, dt);
         if (known) rate.known++;
-        Judge(&rate, &rules, &total, name, i, &p, &r, forced, pw.InVelocityWindow, t_hi, t_lo, 1);
+        Judge(&rate, &rules, &total, name, &p, &r, forced, pw.InVelocityWindow, t_hi, t_lo, 1);
     }
 
     char what[112];
@@ -167,23 +163,26 @@ static void SameSign(const char *name, uint64_t seed, double dt)
     TestRuleRatesReport(name, "changes", &rules, &total);
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
-    TestBegin("test_velocity");
-    printf("velocity commands, no software limits\n");
+    TestBegin("test_velocity", argc, argv);
+    TestTitle("velocity commands, no software limits");
     const double dt = 1e-3;
+    const double total_w = (2.0 * 600.0) + 600.0 + (2.0 * 800.0) + (2.0 * 400.0);
 
-    SameSign("same sign, 1 ms:", 501, 1e-3);
-    SameSign("same sign, 0.1 ms:", 502, 1e-4);
+    if (TestPart()) SameSign("same sign, 1 ms:", 1e-3, TestShare(600.0, total_w));
+    if (TestPart()) SameSign("same sign, 0.1 ms:", 1e-4, TestShare(600.0, total_w));
 
     // crossing zero: between the two phases and one phase on the larger acceleration
+    if (TestPart())
     {
         TestRate rate = { 0 };
         TestRuleRates rules = { 0 };
         TestRules total = { 0 };
-        TestSeed(503);
-        for (int i = 0; i < 600; i++)
+        const long n = TestShare(600.0, total_w);
+        for (long i = 0; i < n; i++)
         {
+            if (!TestCase(0, i)) continue;
             MotionLimits p;
             TestRandomParameters(&p, 0.05, 3.0, 0.03, 2.0);
             const double sgn = TestSign();
@@ -195,7 +194,7 @@ int main(void)
             const Run r = RunVelocity(&p, s0, -sgn * v1, -1.0, 0.0, DT_FIXED, dt, dt, &forced);
             MotionLimits pw = p;
             TestVelocityWindowFor(&pw, dt);
-            Judge(&rate, &rules, &total, "crossing zero", i, &p, &r, forced, pw.InVelocityWindow,
+            Judge(&rate, &rules, &total, "crossing zero", &p, &r, forced, pw.InVelocityWindow,
                   (t_hi * (1.0 + SLOW_TOL)) + (SLOW_SCANS * dt), t_lo - (SLOW_SCANS * dt), 1);
         }
         TestRateReport("crossing zero, 1 ms:", "changes", "landed exactly, never past, between one phase and two", "mm/s or of the time", &rate, 1);
@@ -206,12 +205,14 @@ int main(void)
     // a random start, acceleration on; and a new command at a random moment of the first change
     for (int k = 0; k < 2; k++)
     {
+        if (!TestPart()) continue;
         TestRate rate = { 0 };
         TestRuleRates rules = { 0 };
         TestRules total = { 0 };
-        TestSeed(504 + (uint64_t)k);
-        for (int i = 0; i < 800; i++)
+        const long n = TestShare(800.0, total_w);
+        for (long i = 0; i < n; i++)
         {
+            if (!TestCase(0, i)) continue;
             MotionLimits p;
             TestRandomParameters(&p, 0.05, 3.0, 0.03, 2.0);
             MotionState s0 = { 0.0, 0.0, 0.0, 0.0 };
@@ -229,7 +230,7 @@ int main(void)
             const Run r = RunVelocity(&p, s0, cmd1, (k == 1) ? (TestUniform() * t_change) : -1.0, cmd2, DT_FIXED, dt, dt, &forced);
             MotionLimits pw = p;
             TestVelocityWindowFor(&pw, dt);
-            Judge(&rate, &rules, &total, (k == 0) ? "any start" : "new command", i, &p, &r, forced, pw.InVelocityWindow, 0.0, 0.0, 0);
+            Judge(&rate, &rules, &total, (k == 0) ? "any start" : "new command", &p, &r, forced, pw.InVelocityWindow, 0.0, 0.0, 0);
         }
         const char *name = (k == 0) ? "any start, acceleration on, 1 ms:" : "new command mid-change, 1 ms:";
         TestRateReport(name, "changes", "landed exactly, past only as far as forced", "mm/s", &rate, 1);
@@ -239,13 +240,15 @@ int main(void)
     // jitter: every scan its own period
     for (int k = 0; k < 2; k++)
     {
+        if (!TestPart()) continue;
         TestRate rate = { 0 };
         TestRuleRates rules = { 0 };
         TestRules total = { 0 };
         const double dt_max = (k == 0) ? 1.5e-3 : 3e-3;
-        TestSeed(506 + (uint64_t)k);
-        for (int i = 0; i < 400; i++)
+        const long n = TestShare(400.0, total_w);
+        for (long i = 0; i < n; i++)
         {
+            if (!TestCase(0, i)) continue;
             MotionLimits p;
             TestRandomParameters(&p, 0.1, 2.0, 0.1, 1.0);
             const MotionState s0 = { 0.0, ((2.0 * TestUniform()) - 1.0) * p.MaxVelocity, 0.0, 0.0 };
@@ -254,12 +257,12 @@ int main(void)
             const Run r = RunVelocity(&p, s0, cmd, -1.0, 0.0, (k == 0) ? DT_JITTER_MILD : DT_JITTER_HARSH, dt, dt_max, &forced);
             MotionLimits pw = p;
             TestVelocityWindowFor(&pw, dt_max);
-            Judge(&rate, &rules, &total, (k == 0) ? "jitter mild" : "jitter harsh", i, &p, &r, forced, pw.InVelocityWindow, 0.0, 0.0, 0);
+            Judge(&rate, &rules, &total, (k == 0) ? "jitter mild" : "jitter harsh", &p, &r, forced, pw.InVelocityWindow, 0.0, 0.0, 0);
         }
         const char *name = (k == 0) ? "jitter 0.5 .. 1.5 ms:" : "jitter 0.1 .. 3 ms:";
         TestRateReport(name, "changes", "landed exactly, past only as far as forced", "mm/s", &rate, 1);
         TestRuleRatesReport(name, "changes", &rules, &total);
     }
 
-    return TestDone("test_velocity");
+    return TestDone();
 }

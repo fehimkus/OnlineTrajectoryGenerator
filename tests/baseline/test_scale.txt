@@ -1,7 +1,0 @@
-900 900 0 far from zero, up to 1e9 mm | mm
-852 900 0.00074909581391580105 far from zero, drift from the move at zero | mm off the move
-13 150 0.94072555769403721 1e12 mm (rounding past the window) | mm off the move
-600 600 0 units x1e-6 .. x1e6 | of its length
-1500 1500 0 far and scaled: jerk | x param
-1500 1500 0 far and scaled: acceleration | x param
-1500 1500 0 far and scaled: velocity | x param
