@@ -57,10 +57,59 @@ TrajectoryStep GenerateTrajectory(const MotionState *, const MotionLimits *,
                                   const MotionCommand *, double deltaTime);
 ```
 
-**The core is C99**, `math.h` and nothing else, so it drops into a controller as it is; the header is
+**The core is C99** and links no library, not even libm, so it drops into a controller as it is; the header is
 `extern "C"` guarded for C++ callers. The arguments are `__restrict` pointers. A C++ caller has to
 value initialise the structs (`MotionState s{};`) — the defaults the C++ version carried are gone,
 `MotionLimitsInit` is what puts the two windows back.
+
+**No library (decided, user).** `sqrt`, `fabs` and `isfinite` are the core's own (`Sqrt`, `Abs`,
+`IsFinite`) and give libm's results bit for bit: an IEEE square root is correctly rounded whoever
+computes it. `Sqrt` is the CPU's instruction where GCC / Clang know one and `-fno-math-errno` lets
+them emit it without a call (x86-64, AArch64, RISC-V with D, ARM with a double FPU; `OTG_HARD_SQRT`);
+`OTG_SQRT(x)` plugs in another compiler's instruction; everywhere else, and with `OTG_SOFT_SQRT`, a
+root in integers (`SoftSqrt`): musl's method (MIT) - a 128-entry table guess of `1/sqrt(m)`, two
+Goldschmidt steps in 32 bits and one in 64, one exact square for the rounding. ~125 instructions on a
+Cortex-M4 against newlib's ~1014 and the digit-by-digit root it replaced, ~1875 (that one made the
+worst soft-double scans 13-22 % slower than with newlib's; the worst scan runs ~48 roots). The table is
+generated (`2 / (sqrt(lo) + sqrt(hi))` rounded, worst error 3.883e-3 < 0x1.fdp-9) and equals musl's.
+`IsFinite` tests the exponent bits: on a CPU
+without a double FPU both `x - x == 0` and GCC's `__builtin_isfinite` cost library calls. The bit
+tests need IEEE binary64, so a 32-bit `double` (avr-gcc) does not compile, on purpose: nothing was
+ever verified on one. What is left is the compiler's own runtime, not a library: the soft-float
+helpers (`__aeabi_dmul` ...) on a CPU without a double FPU, and `memcpy` for struct copies, which GCC
+needs even freestanding. Measured: `SoftSqrt` against the hardware root on 4.3e9 values (any
+positive bit pattern, exact squares, +-3 ulp round every rounding tie at both exponent parities,
+every subnormal shift; NaN / negative / -0 / inf against the root it replaced) 0 differ, against
+newlib on the Cortex-M4 4e6, 0; `quick_test` digit for digit the same on the hardware root and on
+`OTG_SOFT_SQRT`.
+
+**Division the same way (decided, user).** Every run-time division is `Div(a, b)`: `/` where the CPU
+has a double FPU (`OTG_DOUBLE_FPU`, the CPUs `OTG_HARD_SQRT` knows; `OTG_HARD_DIV` from the integrator
+for a compiler the test does not know), everywhere else, and with `OTG_SOFT_DIV`, a quotient in
+integers (`SoftDiv`) in place of the compiler's soft division (libgcc's ~573 instructions on a
+Cortex-M4, a shift-subtract loop; `SoftDiv` ~141). A 128-entry table guess of `1/m` (`2 / (lo + hi)`
+rounded, worst 0x1.fe04p-9), two Newton steps in 32 bits and one in 64 (worst 0x1.fdp-17,
+0x1.04p-30, 0x1.e8p-60), `x r` within one of the 54-bit integer quotient (2e8 measured: one over
+0.001 %, one under 0.6 %, never two), one exact remainder modulo 2^64 puts it on it, its 54th bit
+rounds it: a quotient of two 53-bit significands is never a tie. A zero, subnormal, infinity or NaN
+on either side, and a quotient that would underflow or overflow, go to the compiler's own division:
+the same bits, rare. On a double FPU `Div` compiles to the very machine code `/` did (objdump: x86
+-O2 / -O3, Cortex-M7). Measured: against the hardware division on 4.3e9 pairs (any bit pattern,
+normal pairs, quotients placed next to a rounding boundary, structured significands, quotient
+exponents at both ends of the normal range) 0 differ, against libgcc on the Cortex-M4 8e6, 0;
+`quick_test` and `full_test` digit for digit the same with `OTG_SOFT_DIV` (full seed
+`0x7a3c19e5d2b04f61`: every report line and every kept failure journal).
+
+**The arithmetic is its own file (decided, user): `TrajectoryGenerator.c` holds the motion only.**
+`TrajectoryMath.h` (internal, not for the caller) has the CPU detection and the small functions
+`static inline` (`Abs`, `IsFinite`, `Sqrt`, `Div`, `dmin` / `dmax`, `solveQuadratic`);
+`TrajectoryMath.c` has `SoftSqrt` and `SoftDiv` with their tables, and compiles to nothing on a CPU
+with a hard root and division. Measured: no bit changed (`quick_test` digit for digit, the M4 bench
+sums), x86 and Cortex-M7 machine code the same; on the M4 every scan costs more, mean +2.4-3.7 %,
+max +0.9-5.4 % instructions (the table under "Speed" is before the split): a call into another file
+loses GCC's same-file register allocation, so the callers save more registers. `solveQuadratic` kept
+out of line in the motion file instead measured the same or worse. Ways back to the old cost (LTO,
+including `TrajectoryMath.c` into the motion file) not measured.
 
 `MotionState.JerkApplicable` is written by the core and handed back by the caller with the rest of
 the state (`st = step.State` does it). It is the jerk bound the last scan was solved with; 0, or
@@ -78,6 +127,35 @@ split is shared.
 `MotionLimits` holds whatever constraints are in force for this scan. A motion block folds the
 *command's* dynamics and the *axis's* limits into these fields — the core does not care which is
 which. (A rename to `MotionConstraints` was proposed for that reason and is still undecided.)
+
+## Priorities, and where a parameter gives way
+
+**The order (decided, user).** The goal is that no parameter handed in is ever exceeded. Where
+physics or the discrete scan makes that impossible, the lower priority gives way, never the higher:
+- **Both modes: the software limits are never left.** They are kept by **clamping the command**
+  (a target past a limit is the limit, a jog is a move to the limit it runs at), **not by a
+  separate equation**. The search still carries its own two-sided limit test ("closer than it
+  already is", step 4): it is to be removed (decided, user, not done yet) and its one job no clamp
+  covers yet — an axis running away from its target towards a limit behind it — moved to a clamp.
+- **Position mode:** position (target) > velocity > accelerations > jerk.
+- **Velocity mode:** velocity > accelerations > jerk.
+
+**Where a parameter is not applied or is changed**, each with its strategy (decided unless said):
+
+| what gives way | when | strategy |
+|---|---|---|
+| `Jerk` (raised) | a lowered jerk would let velocity, target or limit go | J_applicable keeps the jerk the last scan was solved with; never a jerk the move did not have (the cap) |
+| `MaxAcceleration` | the velocity crosses zero with a deceleration up to `MaxDeceleration` on | tolerated, walked back to `MaxAcceleration` at the jerk limit (the one place the order runs jerk before acceleration: no acceleration step; user, kept again) |
+| `MaxAcceleration` / `MaxDeceleration` | lowered under the acceleration on, or a state handed in above it | walked back at the jerk limit, not jumped (same exception, user) |
+| `MaxVelocity` | lowered under the velocity, or a state handed in faster | braked down at `MaxDeceleration` and the jerk; the settling velocity never grows |
+| target | the hardest stop at the change (on J_applicable) cannot stop short | forced overshoot, then back; `FORCED_OVERSHOOT` |
+| software limit | the hardest stop cannot stop short, or the axis is handed in outside | only as far as that stop; drives back whatever the command; never `InPosition` outside |
+| target / velocity command | a target past a limit, a velocity above `MaxVelocity` | clamped: `TARGET_CLAMPED` (`InPosition` 0), `VELOCITY_CLAMPED` |
+| `MaxVelocity` = 0 | feed hold | run as a velocity command 0, no error |
+| the whole set | broken input | stop on the last valid set / previous JerkApplicable, frozen with none (see "Broken input") |
+| velocity, acceleration (a step) | the park: in position or at velocity | **open, explained to the user, change pending**: the in-position park zeroes `v` up to `(w^2 J)^(1/3)` (`w` = `InPositionWindow`), a jerk-legal step only while `w <= J dt^3`; the at-velocity park steps `v` by up to `InVelocityWindow` (`a` is already `<= J dt`) |
+| `MaxVelocity` after a turn | a stop on a limit / target turns the axis with acceleration left | the acceleration `A` left at the turn (`A^2 = a^2 - 2Jv`) is the root of both the swing (its distance, `BrakeDistance(0, A)`) and this (its velocity, `a^2/(2J) - v` backwards). Forced by position: accepted (position > velocity), the cap stays. **The search cannot cause it**: it takes the largest feasible jerk, the lightest brake, and the reverse velocity only grows with a harder one — so a reverse floor (applied, see "Why end-of-scan") only ever binds where position forces the brake and yields there; measured a no-op. Where it does come from: the fallback's release decided on the start of the scan (`test_allparams` 2:2:45, outside a limit running outwards), and J_applicable's velocity need in velocity mode (Open, first item) |
+| anything | jerk ramps under ~20 scans (`TestRampScans`) | granularity: one jerk per scan; the envelope is the motion layer's to check |
 
 ## How a scan works
 
@@ -173,7 +251,15 @@ of the target when `g(j) = a'² − 2 J_app v' > 0`. `g` falls with `j` while `a
 root of the quadratic (taken without cancellation) is the lowest jerk with no turn, and it raises the
 bottom of the interval like `acc_floor` (only when it lies inside it). When nothing above that floor
 holds — the hardest stop meeting it only to rounding — the search runs again on the old interval, so
-plain moves are not touched (`SearchJerk`). ~48 % of scans come out at exactly `±Jerk`, ~51 % at zero, and
+plain moves are not touched (`SearchJerk`). **The velocity bound the other way is a floor of the same
+kind** (decided, user: two-sided, but never as a test in the loop — that one fails for a jerk too
+small and the feasible set turns two-ended): `v' - a'^2/(2 J_app) >= -MaxVelocity` is the no-turn
+quadratic with `v_base + MaxVelocity` for `v_base`, its smaller root taken where its `a' <= 0`, asked
+only where the no-turn floor is not set (that one, its `MaxVelocity = 0` case, is always higher), and
+it yields the same way. Measured a no-op: quick identical line for line, `full_test` on one seed
+with not one must-pass check moved (info counters only) — the search takes the lightest feasible
+brake, so the floor binds only where the brake is forced and then yields (counted on quick: set on
+~0.02 % of scans, yielded or the same jerk in all but bisection-grid differences). ~48 % of scans come out at exactly `±Jerk`, ~51 % at zero, and
 only ~0.2 % carry a fractional value — the switching scans. Snapping those to bang-bang brings the
 overshoot back, so they are load-bearing.
 
@@ -338,6 +424,104 @@ makes it work. The software-limit test itself still uses the signed brake distan
 back; limits get the turn by being the target (a clamped target, a jog as a move to the limit — see
 "Software limits").
 
+## Speed, bit for bit
+
+Every speed change keeps every output bit: checked by a checksum over all outputs of ~1.6 M scans
+(plain moves, a parameter storm with limits, a jog, a retarget storm) on x86 and on a soft-double
+Cortex-M4 under `qemu-arm` (an ESP32-like FPU: single precision only), and by `quick_test` digit for
+digit. Only identical expressions are moved, never regrouped (Code style). What is done:
+- **`BrakeConstants`**: what a brake on a `(max_dec, jerk)` pair needs that does not depend on the
+  state - `max_dec^2/J`, `0.5 max_dec^2/J`, `max_dec/J`, the build and release terms of the
+  trapezoid, `2J`, `J/2`, `J/6` - worked out once per pair (`MakeBrakeConstants`). A scan makes one
+  set on J_applicable; the search, the park and the entry brake distance all use it (`BrakeOn`).
+  **One tree, two ways**: `BrakeBody` writes each term as `BRAKE_TERM(b, field, expression)`, the
+  set's field or, with `b` null, the expression the branch always wrote, inlined into `BrakeOn` (a set)
+  and `CalcBrakeDistance` (no set: one brake, or `StopFits`, whose jerk changes every call). A full set
+  per `StopFits` call cost 3 divisions where the branch taken needs fewer: the worst scans of the
+  parameter storm +6 % (x86 p99).
+- **`JerkHolds`** inlined into the search (`HOT_INLINE`, `always_inline` on GNU C; `BrakeOn` forced in
+  too measured slower) and lazy: position, the target test, the turn are worked out only once the tests
+  before them passed; a jerk that ends past the target fails before any brake distance.
+- **`StopFits` out of line** (`OUT_OF_LINE`, `noinline` on GNU C): GCC inlined part of it into the
+  scan and every scan paid ~5 ns, plain moves included, where it never runs.
+- **The reverse floor** is not solved where the bottom of the interval ends speeding up:
+  `acc + j*dt` never falls as `j` grows, rounding included, so no braking root lies above it.
+- **`SoftSqrt`** and **`SoftDiv`** (see "No library").
+
+**Cycle time is the worst scan, not the mean** - measure the distribution per call. x86: every call
+timed with the TSC, pinned (`taskset`: this CPU has P and E cores, unpinned runs spread 10-20 %),
+median of 5 interleaved runs. Soft double: instructions per call counted under `qemu-arm -cpu
+cortex-m4` with a plugin (qemu's wall clock says nothing about cost; counting `__aeabi_*` calls missed
+the square root). Neither tool is in the repo. Before this work -> now:
+
+| scenario | x86 ns mean | x86 ns p99 | M4 instructions mean | M4 instructions max |
+|---|---|---|---|---|
+| plain moves | 147 -> 129 | 222 -> 210 | 96 699 -> 51 492 | 194 132 -> 89 390 |
+| parameter storm + limits | 182 -> 162 | 415 -> 398 | 113 658 -> 61 963 | 317 894 -> 163 553 |
+| jog between limits | 72 -> 64 | 253 -> 230 | 32 429 -> 17 904 | 204 753 -> 99 334 |
+| retarget storm | 193 -> 169 | 253 -> 231 | 138 108 -> 75 837 | 219 417 -> 114 055 |
+
+`SoftDiv` alone took the M4 30-31 % off the mean and 32-36 % off the worst scans, no scan costlier
+(800 000 compared one by one); x86 is untouched (the same machine code).
+
+**The weight is the soft double, not the algorithm.** The same scenarios on a Cortex-M7 with a double
+FPU (`-mfpu=fpv5-d16`, `qemu-arm -cpu cortex-m7`): 1 255–3 117 instructions mean, 3 618–5 940 max,
+of them 23–94 / up to 263 `vdiv.f64` + `vsqrt.f64` (counted by opcode: this qemu has no ARM
+disassembler) - 22-28x fewer than the M4 (33-45x before `SoftDiv`). A scan's work is bounded and
+fixed: ~17 search passes, each a brake distance. The M7 runs the x86 bits over 6000 jog scans, and the M4 too once handed the same
+input bits: the scenarios' own checksum differs between x86 and the M4 because newlib's soft-double
+`exp` / `log` in the bench draws a parameter 2 ulp apart, not because of the core.
+
+**Where the soft double goes** (M4, instructions per function, plugin by address range), share of
+the worst 1 % of scans: `dmul` 27-30 % (~45 instructions a call), `dadd` 20-23 % (~62), compares
+18-21 % (~16, but 1000-1600 of them a worst scan), `SoftDiv` 15-18 % (~141, 106-214 a worst scan),
+`SoftSqrt` 4-5 % (~83), the core's own code ~9 %. Before `SoftDiv`, libgcc's division alone was
+40-47 %. The parameter storm's worst 1 % are all 17 `StopFits` calls (J_applicable's bisection).
+Nearly every run-time division in the brake tree is by `jerk` or `max_dec`: a reciprocal per scan
+multiplied in would take most of what is left of them, on every CPU, but it changes bits (not taken
+without the user). ESP32's soft double (Xtensa libgcc) is not measured: no Xtensa toolchain here.
+**By the core function that asked** (M4, split core, the soft double charged to its caller):
+the brake distance is 37-49 % of the mean scan and 52-65 % of the worst 1 % (69 % of the storm's
+worst scan, most of it `StopFits`); the search's own work per trial (the end-of-scan state, the
+tests, the floors) 35-43 % mean, 15-41 % worst; everything else in `GenerateTrajectory` 10-26 %
+mean, 5-9 % worst. Both large parts scale with the trials, not with one formula. The search's own
+part is trying a jerk, not choosing it (the next one is one add and one multiply): soft multiplies
+26-33 %, adds 27-33 %, compares 20-24 %, the settle test's division by `two_jerk` 7-11 %, its own
+instructions ~10 %.
+
+Rejected, measured: a branch-free bisection update (slower with `JerkHolds` inlined), `-O3` (no
+gain), function alignment (no effect). Further gains would change bits (a reciprocal multiplied
+instead of a division, `dt*dt` hoisted) and are not taken without the user.
+
+**Fewer jerks tried (researched, not in the core; the user's call).** Where the trials go, the four
+bench scenarios: the answer is the top of the interval in 18-89 % of searches (every midpoint holds,
+each pays a full brake, a turn two), the bottom alone 3-49 %, nothing in 44 % of the parameter storm's
+scans - and there pass 0 fails and the loop asks **that same bottom 15 more times**. Three exact
+shortcuts, the same answer as bisection wherever the test is monotone in the jerk: stop when pass 0
+fails; ask the top right after the bottom (holds: every midpoint would); in `ApplicableJerk` ask
+bisection's last midpoint below the cap first (fails: the cap is the answer - the jerk is kept, scan
+after scan). Together: all four scenarios bit for bit, `quick_test` the same in every check, and so
+is `full_test` (seed `0x7a3c19e5d2b04f61`: 6 info lines move, parks +1..+237 in 10^8, scans -4 / -10,
+the short-ramp regimes and single parks); in quick one info line moves (2 parks of 1.36 M), from 11 scans in the whole suite where the test is not monotone
+(0.3-0.9 um from the target on a ~2-scan ramp: a jerk just below the top turns the velocity inside the
+scan, the top does not). M4 instructions, current -> shortcuts: mean -19 / -63 / -46 / -74 % (plain,
+storm, jog, retarget), p99 -26 / -40 / -72 / -48 %, max -17 / -8 / -53 / -12 %. Worst case in trials:
+search 35 -> 20, `ApplicableJerk` 17 -> 18; the storm's worst scans are `ApplicableJerk`'s bisection
+with a moved root, untouched.
+**A smarter root finder cannot lower the worst case**: bisection is minmax optimal, ITP (interpolate,
+truncate, project) matches it plus `n0` (with `n0 = 0` it is bisection, bit for bit). Measured with
+`n0 = 1` on a margin version of each test: 3-5 trials typical, worst 19 per search; M4 mean below the
+shortcuts in plain (31 k), max above the current core (104 k). Three traps found: (1) ITP lands on the
+boundary exactly and removes the slack bisection's grid leaves - a release ramp riding the settling
+bound then falls to the fallback's tie by rounding ~900 scans later and passes the velocity command
+(`test_velocity` 1:0:135, 9 x the window); returning bisection's grid answer (one more trial when a
+grid point lies in the bracket) cures it and keeps `test_scale` units; (2) the stop test's turn
+condition jumps at its root (the way back from 0 to the brake's slack), so interpolation stalls -
+`2 J v - a^2` as its margin is continuous; (3) huge brackets (cap 10^4 x the parameter) and curved
+margins keep the worst at the bound, Illinois and 1/J interpolation measured no help there.
+Fewer steps (the only way to lower the guaranteed worst case) change results: 12 steps one must-pass
+velocity failure in `quick_test` (5.5e-6 x), max -6..-17 % below the shortcuts; 10 steps 23 checks worse.
+
 ## Brake distance
 
 An if/else tree over the state, on magnitudes, returning a positive distance. Branches:
@@ -453,8 +637,8 @@ backed out because measurement contradicted them — assume the same will happen
   named axes of `test_abuse` and random axes. Per change: the rules, never past the target further
   than the hardest stop at the change. `test_fuzz`: axes over nine decades (MaxVelocity 1e-3..1e6),
   any start state (outside the limits, up to 3 x MaxVelocity, up to 3 x the acceleration parameter
-  that applies, a raised JerkApplicable carried in), any command. **Inside the envelope** (jerk ramp
-  `min(A, D) / J` of 20..100 scans, fixed or jittering period) everything must hold and every case
+  that applies, a raised JerkApplicable carried in), any command. **Inside the envelope** (jerk ramp —
+  `TestRampScans`, below — of 20..100 scans, fixed or jittering period) everything must hold and every case
   must come to rest; **outside** it (down to a scan several ramps long) jerk, acceleration,
   kinematics and the contract must hold, the velocity rule and coming to rest are `info` (see Open);
   plus single scans from such states, the period sometimes 0. A start state whose own acceleration
@@ -489,7 +673,16 @@ backed out because measurement contradicted them — assume the same will happen
   defect, never compared with the baseline; the test and the runners exit with bit 4 set (0 passed,
   1 known defects only, 2 a regression or new failure, | 4 an emergency). A move that ran a jerk ramp
   under 20 scans (outside the envelope) and a limit breach within the granularity band
-  (1000 * J * dt^3) are counted apart (`info`), not emergencies. Every part reports
+  (1000 * J * dt^3) are counted apart (`info`), not emergencies. **The jerk ramp is one definition
+  for every test** (`TestRampScans` in `test_util.h`): the largest acceleration the axis can reach —
+  `min(MaxAcceleration, MaxDeceleration)`, or `sqrt(MaxVelocity * J)` where the velocity is reached
+  first (triangular) — over the jerk the core runs on, `max(Jerk, JerkApplicable)`, in scans. Judged
+  on the parameter alone it missed two ways (replayed, see "Scan scaling"): a JerkApplicable kept
+  after `MaxDeceleration` dropped made a brake ramp of 0.14 ms that the parameter put at 20+ scans,
+  and an axis whose velocity ramp was 1.4 scans counted as inside on a 38-scan acceleration ramp.
+  `test_params`, `test_stress`, `test_retarget`, `test_input`, the Fibonacci tests (`ShortRamp`),
+  `test_fuzz` (its inside / outside draw and its single scans), the watch and the velocity rule's
+  "under one scan" all use it; `test_abuse` counts a swing outside the envelope as granularity. Every part reports
   "position held" (`ok` or `EMERG` with the first case's journal). Broken input and a feed hold hold
   no position and are not watched.
 - **How a failure came about** (user): every case keeps a journal (`test_util.h`, written by `TestStep`
@@ -584,7 +777,13 @@ backed out because measurement contradicted them — assume the same will happen
   at several scan periods. Watch overshoot, target crossings, each limit against the caller's value,
   and whether every move settles. Set `InPositionWindow` above `j*dt^3` or high-jerk moves hunt.
 - **Scan scaling**: a residual that falls with `deltaTime` is granularity; one that does not is a
-  formula error. This distinction has settled most arguments here.
+  formula error. This distinction has settled most arguments here. To sort a failing case, replay
+  it with every test scan split into N core calls of `dt/N` (the changes stay on the same instants,
+  the position watch and the velocity rule judged after every sub-step) at N = 1 / 10 / 100: what
+  goes to 0 is granularity. A scratch harness did this (`OTG_SUB=N` in a copy of `TestStep`, not in
+  the repo). Two traps: a ramp far under one scan needs N large enough to bring it back over ~20
+  sub-steps before it can shrink (10x unchanged, 100x gone is still granularity), and near 1e12 mm
+  finer steps add rounding (`test_scale` "1e12" fires at 10x).
 - **Mirror check**: run a move and its exact negative; `|forward + backward|` must be 0.
 - **Running away from a target or a limit**: start states already running away and braking, with
   the hardest stop placed short of the wall so nothing is forced. The limit half is now
@@ -614,6 +813,54 @@ The suite is red on purpose. `quick_test`: `test_params`, `test_stress`, `test_l
 their baselines). In neither mode has the contract (status), the kinematics, the jerk or the
 acceleration rule failed once.
 
+- **J_applicable's velocity need lets a velocity command reverse to `-MaxVelocity`** (real, not
+  granularity: the excess grows with a finer scan). `test_fuzz` inside 0:0:20831 (full seed
+  `0x216d0c2c05e0df38`): velocity command 0, +442 104 mm/s, braking at -1 092 385 with a raised
+  JerkApplicable of 1 015 066 carried in; J_applicable falls to 687 627 = `a^2/(2(V + v))` on
+  V = MaxVelocity, the turn settles exactly on -MaxVelocity and the axis runs back into the negative
+  limit 4972 mm behind: 542 700 mm outside (546 289 at 100x). 1:0:2419 the same (a jog of 0 at -1.94 x
+  MaxVelocity, 67.9 mm past the positive limit, 68.4 at 100x). Seed `0x7a3c19e5d2b04f61`: 1:0:6709
+the same (jittered period, velocity command 0, -555 mm/s braking at +60 739 with a JerkApplicable
+7 x the parameter carried in: turned, 2.6 mm past the positive limit behind). Two faults together: (1) in velocity mode
+  the bound a turn may settle on is the command (velocity first: passing the command is the velocity
+  mode's overshoot), not MaxVelocity — the cap kept, the reverse settle is what the handed-in state
+  forces (-145 700 mm/s there); (2) a limit behind a turning axis is seen by nothing: J_applicable's
+  stop need leaves limits without a target out ("a turn runs inwards" — towards the other limit),
+  and the search's limit test has no way back. (2) is the clamp work (Priorities: a turning axis in
+  velocity mode gets the limit its settle runs at as its goal). Same pattern as the untraced
+  1:0:151 below. Proposed, not done.
+
+- **Every failure left is granularity or a test defect** (seed `0x48b0fcefcecc1513`, the core with
+  the turn rule; all 778 cases, kept then in `build/test-failures/full` (every run overwrites it;
+  each case reruns from its seed), and every quick test whole, replayed at 1 / 10 / 100 sub-steps,
+  see "Scan scaling"). Every position excess (EMERGENCY or not),
+  every velocity-rule growth, the `test_abuse` endless swing (6:0:5459, gone at 100x), the
+  `test_velocity` "past the command", `test_scan`, `test_scale` units and `test_optimal` misses go
+  to 0. Typical: `test_params` 6:0:92 (quick) 0.103 / 0.023 / 0.0017 / 0 mm at 1 / 3 / 10 / 30x —
+  a parameter change keeps J_applicable at 23 983 while `MaxDeceleration` drops to 3.3, a brake
+  ramp of 0.14 ms at 242 mm/s, and the lost fraction of the first scan comes back over a 70 s brake.
+  Not one case of a core error that does not fall with the scan. Second seed (`0x216d0c2c05e0df38`,
+  the test fixes and the reverse floor in): 667 of 669 kept cases gone at 100x; the two that are not
+  are the item above. Test defects found on the way,
+  all fixed (the baselines are not re-recorded yet):
+  - `test_limits` `Budget()` takes the time to the limit at `MaxVelocity`, not at the jog speed: a
+    slow jog arrives inside the watched second. All 61 "jog: end" and 3 "still" failures; with the
+    jog speed (`min(MaxVelocity, |jog|)`) the part measured 43 064/43 064 and 30 760/30 760, and the
+    whole full `test_limits` (same seed) passes every check — known 0 — but the 30 EMERGENCY cases
+    of "ahead", all granularity in the replay.
+  - The watch's envelope (`TestRampShort`) and the rule's "ramp under one scan" use the `Jerk`
+    parameter, not the carried J_applicable: after a parameter change the real brake ramp can be far
+    under one scan and the excess is still an EMERGENCY (`test_params` 7:0:62, 6:0:92). Now
+    `TestRampScans`.
+  - The envelope looks at the acceleration ramp only, never at the velocity ramp `sqrt(V/J)`:
+    `test_fuzz` "inside" 3:0:71518 has a 38-scan acceleration ramp but one scan of jerk moves the
+    velocity half of `MaxVelocity` (0.16 s to reach it, 1.4 scans). Now `TestRampScans`.
+  - `test_velocity` expects the jerk-limited time for a change smaller than `InVelocityWindow`; the
+    at-velocity park lands it in one scan by design (does not change with the scan). Now a change
+    under `InVelocityWindow` may land on the first scan.
+  - `test_abuse` judged a swing on an axis outside the envelope as a failure (6:0:5459, a brake ramp
+    of 0.005 scans, gone at 100x). Now granularity, as everywhere else.
+
 - **What `full_test` found** (first run, seed `0x25cece14801f00d6`, 200 000 cases per test; every case
   reruns alone, its journal in `build/test-failures/full/`). Candidates, not traced unless said:
   - *Unforced overshoot after parameter changes*: `test_params` three random changes 314/21 739 moves
@@ -635,7 +882,7 @@ acceleration rule failed once.
     (outside the envelope). Traced case 7:0:1862: after a burst it parks never — a limit cycle round
     the target, 0.0346 mm amplitude, 0.42 s period, for 1000 s. One scan of acceleration towards the
     target costs hundreds of scans of braking.
-  - `test_limits` jog ends late 69/43 064 (budget?), "still" 3, turn 1; `test_scan` jitter 186 / 274 /
+  - `test_limits` jog ends late 69/43 064 (the budget, see above), "still" 3, turn 1; `test_scan` jitter 186 / 274 /
     785 of 40 000 (worst 0.014 / 0.026 / 0.091 mm); `test_scale` ±1e9 mm 4/36 364 (2.9e-5 mm), units
     10/72 728 (≤ 5e-6 of the length); `test_optimal` 1/72 727 0.26 % slow; `test_velocity` a change
     smaller than `InVelocityWindow` lands in one scan, faster than the jerk allows (40/57 142 — the
@@ -664,8 +911,19 @@ acceleration rule failed once.
   (`test_allparams` limits+commands 2:2:45, +1.77 x): parameters redrawn while running away past the
   target (MaxVelocity 35.6 -> 0.065, MaxDeceleration x630, Jerk x1900), the search brakes so hard the
   velocity settles past V the other way — the known one-sided velocity test, on a history the change
-  moved. The quick search floor alone changed only park counts (a handful); its share is in
-  `full_test`.
+  moved. The quick search floor alone changed only park counts (a handful). `full_test` A/B on one
+  seed (`0x48b0fcefcecc1513`, the same tests, the core before the turn rule against after):
+  EMERGENCY 6609 -> 2341 (`test_jerk` 1997 -> 37, `test_abuse` 1001 -> 257, `test_allparams` 1048 ->
+  177, `test_fuzz` 763 -> 298, `test_stress` 469 -> 295, `test_params` 1154 -> 1100, the rest
+  unchanged); failed runs over all must-pass checks 9484 -> 4464. `test_jerk`'s velocity rule
+  (267 + 257 + 274 + 43 + 229 runs) and its position checks went to 0. The one increase: `test_vel`
+  moving limits +1 / +3 runs, on lines that already fail ~340 times (the feed hold riding a limit).
+  All 297 EMERGENCY cases kept in `build/test-failures/full` fail the same on the core before, and
+  so do the four `WORSE` lines (first failures on a one-run baseline: draws). What is left is
+  mostly small: ~90 % of the kept cases are under 3 x the tolerance (µm). The biggest group is
+  `test_params` "all four redrawn", 931 / 21 739; three traced are plain moves with MaxVelocity
+  raised, 0.7–1.5 µm past on jerk ramps of 20–33 scans (granularity? not measured at 0.1 ms).
+  The journal prints positions to 6 digits, so far from zero (1e5–1e6 mm) it cannot show the excess.
 - **Outside the 20-scan envelope a fallback scan can throw the axis far past MaxVelocity**
   (`test_fuzz` outside, `info`: velocity rule 24/6000 at 20k quick cases, |v| up to 77 x). Traced:
   standing 0.03 mm outside a pair of limits 0.07 mm apart, jog 0, a 0.64 s scan against a 0.3 ms
@@ -695,8 +953,9 @@ acceleration rule failed once.
   changes 1 scan (+0.09 %), J_applicable placed exactly on the boundary, where `settle_now ==
   vel_bound` falls to "brake the motion" (fixing that tie measured worse, see J_applicable).
   Everything else is 0 since the fallback learnt to release (was 37 / 681 scans in stress / abuse).
-- **The one jog that ends late** (`test_limits` jog, 1/560, known): a slow jerk (731, ramps of
-  0.27 s) still arrives when the watched second starts; it ends parked at the limit. A budget matter.
+  A feed hold with no limits shows it too (`test_vel` 5:1:2656, seed `0x7a3c19e5d2b04f61`, 1 of 33 334):
+  the settling velocity exactly on 0 (3.5e-18), the next scan one more full jerk on the braking side,
+  settled 1.5 windows past 0 the other way. Not traced.
 - **Parking is a velocity step bounded only by the window.** The in-position park zeroes `v` once
   `diff < InPositionWindow` and `brake_distance < InPositionWindow`, so the step grows with the window:
   v=100, a=1000, J=1e4 at 1 ms parks from 0.058 / 1.04 / 4.7 / 21.7 mm/s for windows 1e-4 / 0.01 / 0.1
@@ -764,10 +1023,11 @@ cmake --build build -j
 ./build/tests/full_test                    # 200000 random cases per test, a new seed every run
 (cd build && ctest)                        # the quick tests one by one
 ./build/tests/test_moves --full --seed=0x... --case=P:S:I       # one case of a full run, alone
-gcc -fsyntax-only -std=c99 -Wall -Wextra -Wpedantic -Wconversion -Wshadow src/TrajectoryGenerator.c   # zero warnings
+gcc -fsyntax-only -std=c99 -Wall -Wextra -Wpedantic -Wconversion -Wshadow -Isrc src/TrajectoryGenerator.c src/TrajectoryMath.c   # zero warnings
 ```
 
-Targets: `motioncore`, a static library holding the C core alone (links `m`); `test_brake`,
+Targets: `motioncore`, a static library holding the C core alone (links nothing; the tests link `m`
+themselves); `test_brake`,
 `test_moves`, `test_params`, `test_stress`, `test_abuse`, `test_limits`, `test_input`, `test_vel`, `test_acc`,
 `test_dec`, `test_jerk`, `test_allparams`, `test_optimal`, `test_scan`, `test_scale`, `test_velocity`,
 `test_retarget`, `test_fuzz` (each quick by default; `--full`, `--seed`, `--trials`, `--part`,
@@ -778,14 +1038,16 @@ file (statics stay apart), `-j N` at once (default: the cores), exit 0 / 1 known
 regression; not ctest entries, they would run everything twice. Without `fork` (not POSIX) the
 runner runs the tests one after the other in-process
 (option `OTG_BUILD_TESTS`, default on); `bench_scan`, the cost measurement. Default build type
-`Release`. The core is compiled with `-fno-math-errno` — it drops the errno branch around every
-`sqrt` and changes no result — and `-ffp-contract=off`, which keeps `a*b + c` two roundings: GNU C
+`Release`. The core is compiled with `-fno-math-errno` — it lets `Sqrt` be the CPU's instruction
+with no libm call (without it the integer root runs: the same bits, slower) and changes no result —
+and `-ffp-contract=off`, which keeps `a*b + c` two roundings: GNU C
 fuses it into an FMA wherever the CPU has one, and `-march=native` then changed 47 report lines; the
 tests get it too. **Never `-ffast-math`**: it reassociates the formulas, and every verification
-figure in this file was taken on the exact ones. A controller compiling the `.c` itself needs the
-same two flags. `-O3` measured no faster than `-O2` here.
+figure in this file was taken on the exact ones. A controller compiling the two `.c` files itself needs
+the same two flags. `-O3` measured no faster than `-O2` here.
 
-The core is `src/TrajectoryGenerator.h/.c` and depends on nothing but `math.h`. Testing is
+The core is `src/TrajectoryGenerator.h/.c` (the motion only) and `src/TrajectoryMath.h/.c` (the
+arithmetic, internal) and depends on nothing. Testing is
 discrete: scan-by-scan simulations in `tests/`, run by `quick_test` / `full_test` (and `ctest`),
 checked against numbers.
 
@@ -814,7 +1076,11 @@ rule, the fallback, the limits) its sections change with it.
   compiler folds them at no cost, and the truncated `0.1666667` put a 2e-7 relative error into every
   brake distance (2.3e-4 mm measured, more than the default `InPositionWindow`).
 - `dmin` / `dmax` (static inline ternaries), not `fmin` / `fmax` — the libm pair is NaN aware and
-  compiles to a call instead of a `minsd`.
+  compiles to a call instead of a `minsd`. `Sqrt`, `Abs`, `IsFinite`, never `sqrt` / `fabs` /
+  `isfinite`: the core includes no library header.
+- `Div(a, b)` for every division at run time, never `/`: without a double FPU `/` is the compiler's
+  slow soft division. A constant fold, `(1.0 / 6.0)`, stays a `/`; so do the fallbacks inside
+  `SoftDiv` and `SoftSqrt`, which are meant to be the compiler's.
 - Loop invariants may be hoisted out of the jerk search, but **only where the split does not regroup
   the arithmetic**: the polynomials sum left to right, so `vel_dir + acc_dir*dt` splits off exactly
   while `dt*dt` does not.
@@ -845,6 +1111,7 @@ rule, the fallback, the limits) its sections change with it.
   ORTG velocity excesses all fall with the scan.
 - **Licence**: the repo is **GPL-3.0**, which is copyleft — anyone distributing a product built on it
   must release that product under GPL-3.0 too. Wording like "free for anyone to build on" reads as
-  permissive and is misleading under it. If the intent is genuinely "use it anywhere, commercial
+  permissive and is misleading under it. `SoftSqrt` follows musl's `sqrt` (MIT, GPL-compatible) and
+  credits it in a comment; whether to carry musl's copyright notice in the repo is the user's call. If the intent is genuinely "use it anywhere, commercial
   included", the licence has to change (MIT / Apache-2.0, what Ruckig uses). If it changes, the
   README's framing changes with it.

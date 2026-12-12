@@ -51,7 +51,7 @@ int main(int argc, char **argv)
             TestNewMove(&mr);
             int settled = 0, nan = 0;
             double past = 0.0, allowed = 0.0;
-            int short_ramp = (fmin(p.MaxAcceleration, p.MaxDeceleration) / (p.Jerk * dt)) < 20.0;
+            int short_ramp = TestRampShort(&p, st.JerkApplicable, dt);
             const long cap = (long)((20.0 * t_move) / dt) + (long)(20.0 / dt);
 
             for (long n = 0; (n < cap) && !settled; n++)
@@ -75,7 +75,7 @@ int main(int argc, char **argv)
                         default: Redraw(&p); break;
                     }
                     TestWindowFor(&p, dt);
-                    short_ramp = short_ramp || ((fmin(p.MaxAcceleration, p.MaxDeceleration) / (p.Jerk * dt)) < 20.0);
+                    short_ramp = short_ramp || TestRampShort(&p, st.JerkApplicable, dt);      // a kept JerkApplicable shortens the brake ramp
                     allowed = fmax(allowed, TestStopPast(&st, &p, cmd.Target, -1.0));       // past the target the hardest stop already goes (approached from below)
                 }
 

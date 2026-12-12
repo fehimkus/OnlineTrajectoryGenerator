@@ -39,7 +39,7 @@ static void Stress(const char *name, int vel_mode, int trig_lo, int trig_hi, lon
         TestRules mr = { 0 };
         TestNewMove(&mr);
         double side0 = st.Position - cmd.Target, over = 0.0, allowed = 0.0;
-        int short_ramp = (fmin(p.MaxAcceleration, p.MaxDeceleration) / (p.Jerk * dt)) < 20.0;
+        int short_ramp = TestRampShort(&p, st.JerkApplicable, dt);
 
         for (long n = 0; ; n++)
         {
@@ -65,7 +65,7 @@ static void Stress(const char *name, int vel_mode, int trig_lo, int trig_hi, lon
                     }
                     TestWindowFor(&p, dt);
                     TestVelocityWindowFor(&p, dt);
-                    short_ramp = short_ramp || ((fmin(p.MaxAcceleration, p.MaxDeceleration) / (p.Jerk * dt)) < 20.0);
+                    short_ramp = short_ramp || TestRampShort(&p, st.JerkApplicable, dt);      // a kept JerkApplicable shortens the brake ramp
                 }
                 if (kind >= 2)
                 {

@@ -67,9 +67,9 @@ static void Change(MotionLimits *p, const MotionLimits *base, int param, int kin
     TestVelocityWindowFor(p, dt);
 }
 
-static int ShortRamp(const MotionLimits *p, double dt)
+static int ShortRamp(const MotionLimits *p, const MotionState *st, double dt)
 {
-    return (fmin(p->MaxAcceleration, p->MaxDeceleration) / (p->Jerk * dt)) < RAMP_SCANS_OK;
+    return TestRampScans(p, st->JerkApplicable, dt) < RAMP_SCANS_OK;     // on the jerk the core runs on, the velocity ramp counted (test_util.h)
 }
 
 // where the move has to stop: the target, or the limit in front of it; a jog stops at the limit it
@@ -151,7 +151,7 @@ static void RunMove(Score *sc, int param, int kind, int variant)
     double allowed_over = 0.0, allowed_breach = 0.0;
     Forced(&st, &p, goal, side0, limits_on, &allowed_over, &allowed_breach);
     double over = 0.0, breach = 0.0;
-    int nan = 0, inpos_outside = 0, short_ramp = ShortRamp(&p, dt), settled = 0, swinging = 0;
+    int nan = 0, inpos_outside = 0, short_ramp = ShortRamp(&p, &st, dt), settled = 0, swinging = 0;
     long changes = 0;
     long budget = -1;           // the scan by which it has to have settled, fixed when the clock runs out
     double v_cmd = 0.0, v_way = 1.0, v_forced = 0.0, v_over = 0.0, v_free = -INFINITY, v_seen = 0.0, v_seen_forced = 0.0;      // velocity command, this segment
@@ -164,7 +164,7 @@ static void RunMove(Score *sc, int param, int kind, int variant)
         {
             Change(&p, &base, param, kind, dt);
             changes++;
-            short_ramp = short_ramp || ShortRamp(&p, dt);
+            short_ramp = short_ramp || ShortRamp(&p, &st, dt);
             int new_goal = 0;
             if ((variant == V_COMMANDS) && (TestUniform() < 0.3))      // a new target: the overshoot starts again
             {

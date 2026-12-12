@@ -9,6 +9,12 @@ if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
     add_compile_options(-ffp-contract=off)
 endif()
 
+# the core links nothing; the tests use libm themselves
+set(OTG_TEST_LIBS motioncore)
+if(UNIX)
+    list(APPEND OTG_TEST_LIBS m)
+endif()
+
 set(OTG_TESTS test_brake test_moves test_params test_stress test_abuse test_limits test_input
               test_vel test_acc test_dec test_jerk test_allparams test_optimal test_scan test_scale test_velocity
               test_retarget test_fuzz)
@@ -18,7 +24,7 @@ file(MAKE_DIRECTORY "${OTG_FAILURES}/quick" "${OTG_FAILURES}/full")
 
 foreach(name ${OTG_TESTS})
     add_executable(${name} ${name}.c test_util.h)
-    target_link_libraries(${name} PRIVATE motioncore)
+    target_link_libraries(${name} PRIVATE ${OTG_TEST_LIBS})
     target_compile_definitions(${name} PRIVATE OTG_BASELINE_DIR="${OTG_BASELINE}" OTG_FAILURE_DIR="${OTG_FAILURES}")
     add_test(NAME ${name} COMMAND ${name})
 
@@ -32,12 +38,12 @@ endforeach()
 # every test, split into its parts, on every core; not ctest entries (they would run everything twice)
 add_executable(quick_test runner.c ${OTG_TEST_OBJECTS})
 target_compile_definitions(quick_test PRIVATE RUN_FULL=0 OTG_BASELINE_DIR="${OTG_BASELINE}" OTG_FAILURE_DIR="${OTG_FAILURES}")
-target_link_libraries(quick_test PRIVATE motioncore)
+target_link_libraries(quick_test PRIVATE ${OTG_TEST_LIBS})
 
 add_executable(full_test runner.c ${OTG_TEST_OBJECTS})
 target_compile_definitions(full_test PRIVATE RUN_FULL=1 OTG_BASELINE_DIR="${OTG_BASELINE}" OTG_FAILURE_DIR="${OTG_FAILURES}")
-target_link_libraries(full_test PRIVATE motioncore)
+target_link_libraries(full_test PRIVATE ${OTG_TEST_LIBS})
 
 # the cost of a scan, wall clock: a measurement, not a test, so not run by ctest or the runners
 add_executable(bench_scan bench_scan.c test_util.h)
-target_link_libraries(bench_scan PRIVATE motioncore)
+target_link_libraries(bench_scan PRIVATE ${OTG_TEST_LIBS})

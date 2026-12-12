@@ -120,11 +120,13 @@ static int Scan(Run *r)
     return 1;
 }
 
-// time it may need from here, generous, then one second watched
+// time it may need from here, generous, then one second watched. a jog runs at its own speed, not
+// at MaxVelocity: a slow one used to arrive inside the watched second and fail its end
 static double Budget(const Run *r, double dist)
 {
     const MotionLimits *p = &r->p;
-    return (dist / p->MaxVelocity) + (10.0 * p->MaxVelocity / fmin(p->MaxAcceleration, p->MaxDeceleration))
+    const double speed = ((r->cmd.Type == MOTION_COMMAND_VELOCITY) && (r->cmd.Target != 0.0)) ? fmin(p->MaxVelocity, fabs(r->cmd.Target)) : p->MaxVelocity;
+    return (dist / speed) + (10.0 * p->MaxVelocity / fmin(p->MaxAcceleration, p->MaxDeceleration))
            + (10.0 * fmax(p->MaxAcceleration, p->MaxDeceleration) / p->Jerk) + (10.0 * fabs(r->st.Acceleration) / p->Jerk) + 2.0;
 }
 

@@ -211,7 +211,9 @@ static void Settle(Sim *s, Tally *tl)
         prev_e = e;
     }
     const int swung = !s->parked && (sign_changes >= 4);
-    TestRateRun(&tl->swing, !swung, 0.0);
+    const int outside = TestRampShort(&s->p, s->st.JerkApplicable, s->dt);      // a jerk ramp under 20 scans: granularity, measured gone at a finer scan
+    if (swung && outside) tl->swing.known++;
+    TestRateRun(&tl->swing, !swung || outside, 0.0);
     if (forced)
     {
         tl->forced++;

@@ -137,7 +137,10 @@ static void SameSign(const char *name, double dt, long changes)
         double forced = 0.0;
         const MotionState s0 = { 0.0, sgn * v0, 0.0, 0.0 };
         Run r = RunVelocity(&p, s0, sgn * v1, -1.0, 0.0, DT_FIXED, dt, dt, &forced);
+        MotionLimits pw = p;
+        TestVelocityWindowFor(&pw, dt);
         double t_hi = (t_best * (1.0 + SLOW_TOL)) + (SLOW_SCANS * dt), t_lo = t_best - (SLOW_SCANS * dt);
+        if (fabs(v1 - v0) < pw.InVelocityWindow) t_lo = 0.0;      // inside the window the at-velocity park lands it on the first scan, by design
         int known = 0;
         if ((r.t_land > 0.0) && ((r.t_land > t_hi) || (r.t_land < t_lo)))       // scan scaling: gone at a tenth of the scan is granularity
         {
@@ -151,8 +154,6 @@ static void SameSign(const char *name, double dt, long changes)
             }
         }
         if (r.t_land > 0.0) worst = fmax(worst, r.t_land / t_best);
-        MotionLimits pw = p;
-        TestVelocityWindowFor(&pw, dt);
         if (known) rate.known++;
         Judge(&rate, &rules, &total, name, &p, &r, forced, pw.InVelocityWindow, t_hi, t_lo, 1);
     }

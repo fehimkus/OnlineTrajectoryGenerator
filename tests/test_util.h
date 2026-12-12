@@ -407,6 +407,26 @@ static double TestSettlingVelocity(MotionState s, double jerk)
     return fabs(s.Velocity + ((s.Acceleration * fabs(s.Acceleration)) / (2.0 * jerk)));
 }
 
+// the jerk ramp in scans: the time the jerk the core runs on takes to build the largest acceleration
+// a move can reach - the smaller acceleration parameter, or sqrt(MaxVelocity * jerk) where the
+// velocity is reached first (a triangular ramp) - in scans. the jerk is the parameter, or a
+// JerkApplicable carried above it (a raised jerk makes the ramp shorter). under 20 scans is outside
+// the envelope the core is meant for (CLAUDE.md, Open), under one scan the rules' granularity regime
+#define TEST_RAMP_SCANS_OK 20.0
+
+static double TestRampScans(const MotionLimits *p, double jerk_app, double dt)
+{
+    const double jerk = fmax(p->Jerk, jerk_app);
+    double acc = fmin(p->MaxAcceleration, p->MaxDeceleration);
+    if (p->MaxVelocity > 0.0) acc = fmin(acc, sqrt(p->MaxVelocity * jerk));     // a feed hold (0) reaches no velocity: the parameters alone
+    return acc / (jerk * dt);
+}
+
+static int TestRampShort(const MotionLimits *p, double jerk_app, double dt)
+{
+    return (dt > 0.0) && (TestRampScans(p, jerk_app, dt) < TEST_RAMP_SCANS_OK);
+}
+
 // ---------------------------------------------------------------------------------------------
 // what the journal writes: a state, a set of limits, a command, what changed between two sets
 // ---------------------------------------------------------------------------------------------
@@ -991,8 +1011,7 @@ static void TestCheckScan(TestRules *r, const MotionLimits *handed, const Motion
     const double ev = (settle1 / v_max) - 1.0;
     if ((ev > 1e-6) && (settle1 > (settle0 * (1.0 + 1e-9))))
     {
-        const double ramp_scans = fmin(p->MaxAcceleration, p->MaxDeceleration) / (jerk_app * dt);      // a raised jerk makes the ramp shorter too
-        if (ramp_scans < 1.0)
+        if (TestRampScans(p, jerk_app, dt) < 1.0)      // a raised jerk makes the ramp shorter too
         {
             r->vel_grow_short++;
         }
@@ -1045,13 +1064,7 @@ static void TestCheckScan(TestRules *r, const MotionLimits *handed, const Motion
 // scans is outside the envelope the core is meant for (CLAUDE.md, Open) - its breaches are counted
 // apart, and so is a limit breach within the granularity band (1000 * J * dt^3, as test_limits)
 // ---------------------------------------------------------------------------------------------
-#define TEST_RAMP_SCANS_OK 20.0
 #define TEST_LIMIT_BAND 1000.0
-
-static int TestRampShort(const MotionLimits *p, double dt)
-{
-    return (dt > 0.0) && ((fmin(p->MaxAcceleration, p->MaxDeceleration) / (p->Jerk * dt)) < TEST_RAMP_SCANS_OK);
-}
 
 // before the scan: what the hardest stop allows, again whenever the target, the parameters or the state changed
 static void TestWatchBefore(const MotionState *st, const MotionLimits *p, const MotionCommand *cmd, double dt, unsigned int changed)
@@ -1066,7 +1079,7 @@ static void TestWatchBefore(const MotionState *st, const MotionLimits *p, const 
         return;
     }
     const int limits_on = (p->PositiveLimit > p->NegativeLimit);
-    const int short_now = TestRampShort(p, dt);
+    const int short_now = TestRampShort(p, st->JerkApplicable, dt);      // on the jerk the core runs on: a kept JerkApplicable shortens the ramp
     const unsigned int moved = TEST_CHANGED_START | TEST_CHANGED_STATE | TEST_CHANGED_LIMITS | TEST_CHANGED_COMMAND;
 
     if ((cmd->Type == MOTION_COMMAND_POSITION) && isfinite(cmd->Target))

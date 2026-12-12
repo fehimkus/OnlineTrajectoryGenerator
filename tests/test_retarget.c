@@ -30,7 +30,7 @@ static double Budget(const MotionState *st, const MotionLimits *p, double target
 static void Chain(const MotionLimits *p, double step_lo, double step_hi, Tally *tl, const char *name)
 {
     const double dt = 1e-3;
-    const int short_ramp = (fmin(p->MaxAcceleration, p->MaxDeceleration) / (p->Jerk * dt)) < 20.0;
+    const int short_ramp = TestRampShort(p, 0.0, dt);
     const long changes = (long)TestLogUniform(10.0, 1001.0);
     MotionState st = { 0 };
     MotionCommand cmd = { MOTION_COMMAND_POSITION, 0.0 };

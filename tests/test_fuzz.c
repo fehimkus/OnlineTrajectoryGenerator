@@ -3,7 +3,8 @@
 // 10 s), a start state anywhere (inside or outside the software limits, velocity up to 3 x
 // MaxVelocity, acceleration up to 3 x the parameter that applies, a JerkApplicable carried in up to
 // 10 x the jerk) and any command (a position anywhere, a velocity up to 2 x MaxVelocity, exactly 0 or
-// exactly MaxVelocity). two regimes, by the scan period against the jerk ramp min(A, D) / J:
+// exactly MaxVelocity). two regimes, by the scan period against the jerk ramp (TestRampScans: min(A, D)
+// over J, or sqrt(V / J) where MaxVelocity is reached first, the ramp is triangular):
 //   inside    ramps of 20 .. 100 scans - the envelope the core is meant for (CLAUDE.md, Open: a
 //             shorter ramp is granularity, checking it belongs to the motion layer): everything must hold
 //   outside   anything from 20 scans per ramp down to a scan several ramps long: the jerk, the
@@ -113,6 +114,7 @@ static void Run(Tally *tl, int inside, int jitter)
     MotionLimits p;
     double t_char, tj;
     WildAxis(&p, inside, &t_char, &tj);
+    tj = TestRampScans(&p, 0.0, 1.0);       // the ramp the axis really runs: a triangular one is sqrt(V / J), shorter than min(A, D) / J
     const double dt_max = inside ? (tj / TestLogUniform(20.0, 100.0)) : (fmin(tj / 20.0, 3.0 * t_char) * TestLogUniform(1.0, fmax(1.0, 60.0 * t_char / tj)));
     TestWindowFor(&p, dt_max);
     TestVelocityWindowFor(&p, dt_max);
@@ -210,7 +212,7 @@ int main(int argc, char **argv)
             MotionState st;
             MotionCommand cmd;
             WildStart(&p, t_char, &st, &cmd);
-            Tally *tl = ((dt == 0.0) || ((tj / dt) >= 20.0)) ? &in : &out;
+            Tally *tl = ((dt == 0.0) || !TestRampShort(&p, st.JerkApplicable, dt)) ? &in : &out;      // on the jerk the scan runs on, the velocity ramp counted
             TestRules mr = { 0 };
             TestNewMove(&mr);
             TestStep(&mr, &st, &p, &cmd, dt);

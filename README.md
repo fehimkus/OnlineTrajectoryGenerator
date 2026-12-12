@@ -145,6 +145,9 @@ stop at the last change forced it, or a parked axis moving while nothing changed
 **EMERGENCY**, reported as `EMERG` whatever the baseline says. Exit code: 0 passed, 1 failed on known
 defects only, 2 a regression or a new failure, plus 4 when there was an emergency.
 
-The core itself is two files — `src/TrajectoryGenerator.h` and `src/TrajectoryGenerator.c` — plain
-C99 depending on nothing but `math.h`, so it drops into a controller as it is. The header is
+The core itself is `src/TrajectoryGenerator.h` and `src/TrajectoryGenerator.c` — the motion — plus
+`src/TrajectoryMath.h` and `src/TrajectoryMath.c`, the arithmetic it runs on: plain C99 depending on
+no library at all, not even `libm` (square root, absolute value and the finiteness
+test are its own, bit for bit libm's; on a CPU without a double FPU so is the division, bit for bit
+the compiler's at a quarter of its instructions), so it drops into a controller as it is. The header is
 `extern "C"` guarded, so C++ can include it unchanged.

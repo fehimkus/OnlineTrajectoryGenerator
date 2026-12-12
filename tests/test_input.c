@@ -525,7 +525,7 @@ int main(int argc, char **argv)
             PlainMove(&r, q, cmd.Target, 1e-3, &seen, &errors, &past);
             TestRulesJudge(&rules, &r);
             TestRulesAdd(&total, &r);
-            const double ramp_scans = fmin(q.MaxAcceleration, q.MaxDeceleration) / (q.Jerk * 1e-3);
+            const double ramp_scans = TestRampScans(&q, 0.0, 1e-3);
             const int overshoot_said = (past > 0.0) && (ramp_scans < 20.0)
                                        && ((seen & ~(MOTION_WARNING_FALLBACK | MOTION_WARNING_FORCED_OVERSHOOT)) == 0u);
             int passed = ((seen == 0u) || overshoot_said) && (errors == 0);

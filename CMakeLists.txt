@@ -14,20 +14,19 @@ option(OTG_BUILD_TESTS "build the core tests" ON)
 add_library(motioncore STATIC
     src/TrajectoryGenerator.h
     src/TrajectoryGenerator.c
+    src/TrajectoryMath.h
+    src/TrajectoryMath.c
 )
 
 target_include_directories(motioncore PUBLIC src)
 
-# -fno-math-errno drops the errno branch around every sqrt; no result changes, unlike -ffast-math,
-# which would reassociate the formulas. -ffp-contract=off keeps a*b + c two roundings: GNU C fuses
+# the core uses no library, not even libm. -fno-math-errno lets the square root be the cpu's own
+# instruction (without it the core's integer square root runs: the same bits, slower); unlike
+# -ffast-math it changes no result. -ffp-contract=off keeps a*b + c two roundings: GNU C fuses
 # it into one FMA wherever the CPU has one (-march=native measured 47 report lines different), the
 # same kind of change to the formulas. the optimisation level itself comes from the build type
 if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(motioncore PRIVATE -fno-math-errno -ffp-contract=off)
-endif()
-
-if(UNIX)
-    target_link_libraries(motioncore PUBLIC m)
 endif()
 
 # line and branch coverage of the core over the tests: tests/coverage.sh builds with it
