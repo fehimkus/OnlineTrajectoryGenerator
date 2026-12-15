@@ -99,6 +99,75 @@ limit. This only happens when `MaxDeceleration > MaxAcceleration`. Avoiding it w
 rejected: every way of doing so gives up braking, because the speed gained after the turn is exactly
 the excess.
 
+## On real hardware
+
+**The same core, unchanged, driving a real servo over EtherCAT in hard real time.** The simulation
+above says the core keeps its rules on every scan. On the bench, a real motor was thrown everything at
+once: new targets, jogs, stops, feed holds, software limits pulled in behind the moving axis, every
+motion parameter raised and cut, at random moments, at up to 1500 rpm. Every cycle was logged and
+checked afterwards against the parameters in force on that cycle.
+
+![Brutal mode on the drive](docs/figures/hardware/hardware_brutal.png)
+
+**The rig.** A Raspberry Pi 3B+ (Cortex-A53) running Linux 6.18 with PREEMPT_RT; EtherCAT through
+SOEM with distributed clocks, Sync0 at 1 ms, the drive in cyclic synchronous position mode (CSP); a
+D5V120E servo drive with a 17-bit encoder (131 072 counts per revolution), the motor unloaded. The
+core is compiled straight from `src/`. A thin axis layer holds the state, calls
+`GenerateTrajectory` once a cycle and turns the position into encoder counts. The core runs in a
+`SCHED_FIFO` thread pinned to one CPU. The core counts in motor revolutions here; it does not care
+about the unit.
+
+**What was thrown at it.**
+
+| Test | What happens | Size |
+|---|---|---|
+| **Random retargets** | position targets at random moments, 5 ms to 1.5 s apart, some right behind the moving axis | 50 changes |
+| **Handwheel** | an operator turning a handwheel: detents of 0.001 / 0.01 / 0.1 rev, 2 to 300 clicks a second, pauses, turning back mid-stroke | 2 177 clicks |
+| **Brutal mode** | 500 events 1 ms to 0.8 s apart: targets (some past a software limit), jogs (some above `MaxVelocity`), stops, feed holds, software limits moved (sometimes behind the axis), each motion parameter raised up to x3 or cut, or all four at once | 3 runs, 1 180 events; setpoints up to 3000 rpm, 900 rev/s², 41 700 rev/s³ |
+
+**What came out.** Every cycle was checked against the parameters in force on that cycle.
+
+| Check | Result |
+|---|---|
+| Jerk, acceleration and the velocity rule, against the parameters in force | **0** violations in 215 523 cycles (every run) |
+| Each cycle follows the jerk the core handed out (no jump) | **every cycle**, parks aside |
+| Passing a position target further than physics forced (brutal mode) | **0** of 440 position commands |
+| Passing a velocity command (brutal mode) | **0** of 257 |
+| Software limits, also when pulled in behind a running axis | never further out than the hardest stop at the change (worst 1.4e-6 rev, 0.2 counts: rounding) |
+| Handwheel: the setpoint passing the wheel | **never**; it reverses exactly as often as the wheel (39 of 39) |
+| The motor passing a turning point of the setpoint, at 1500 rpm | worst **0.0002 rev** (32 counts, 0.07°) over 75 turns |
+| Core errors | **0** |
+| Lost EtherCAT frames, cycle overruns | **0**, but for the one run in which the drive itself reset (below) |
+| One `GenerateTrajectory` call on the Cortex-A53 | **~2 µs** mean, 22 µs worst: about 2 % of the 1 ms cycle |
+| Scheduling | wake-up latency 36 µs worst |
+
+![Turned round at 1500 rpm](docs/figures/hardware/hardware_reversal.png)
+
+The motor follows the setpoint about 47 ms behind, at every speed. That lag is the drive's own
+tuning, not the core's. When the setpoint turns round at full speed, the motor turns too, still
+behind it, and never goes past the point where the setpoint turned.
+
+![Handwheel on the drive](docs/figures/hardware/hardware_wheel.png)
+
+A handwheel is the hardest everyday case for a jerk-limited axis: a new target every few
+milliseconds, and the operator changes their mind mid-stroke. The setpoint never moves back while
+the wheel goes forward, and never goes further than the wheel was turned. On slow clicks it moves
+once per detent. On fast clicks it merges them into one smooth motion.
+
+**What the bench taught.** Stated plainly, as everything else here:
+
+- **The core has a gap.** If a feed hold (`MaxVelocity` = 0) arrives while the axis stands outside a
+  software limit, the setpoint does not park. It wants to drive back to the limit and is not allowed
+  to move. The position stays put, within 2e-8 rev, but the commanded acceleration changes sign every
+  cycle, up to 0.5 rev/s². Five occurrences in two runs. Open.
+- **The machine sets the limits, not the core.** The drive here runs on 24 V. That is half its
+  48 V motor's rating, so the motor tops out near 1600 rpm. Asked for 3000 rpm, the core produced a
+  perfect 3000 rpm setpoint and the motor fell behind until the safety stop tripped. Switching the
+  drive off at 1600 rpm then reset it: most likely the supply could not take the braking energy.
+  `MaxVelocity`, `MaxAcceleration` and the braking path have to describe what the machine can really
+  do. That is the integrator's job.
+- **Not covered yet:** one axis, one drive model, an unloaded motor, a 1 ms cycle.
+
 ## What is not verified yet
 
 Stated plainly, because a motion core that oversells itself is worse than one that does not exist.
@@ -125,9 +194,9 @@ Stated plainly, because a motion core that oversells itself is worse than one th
   jerk-limited move, a few scans late. Every case is in
   `build/test-failures/full/` with how it started and what changed on the way; the list is kept in
   `CLAUDE.md` ("Open").
-- **Hardware.** Everything above is simulation. No drive, no real scan jitter, no drive that fails
-  to follow the jerk command. `deltaTime` is a plain parameter — calling the core on a deterministic
-  cycle is the integrator's responsibility.
+- **Hardware.** One drive, one unloaded motor, a 1 ms cycle (see "On real hardware"). No load, no
+  multi-axis machine, no other drive yet. `deltaTime` is a plain parameter — calling the core on a
+  deterministic cycle is the integrator's responsibility.
 - **A start state already past the velocity limit** will exceed it on the way down by
   `a0^2 / (2 * jerk)`. Nulling that acceleration costs exactly that much velocity and nothing can
   prevent it; it is physics, not a defect, but a real system needs a policy for it.
@@ -160,7 +229,10 @@ stop at the last change forced it, or a parked axis moving while nothing changed
 counted apart, not hidden: one granularity band for every test, from the scan period -
 `Jerk * deltaTime^2 * T / 4`, `T` the stop's duration (a jerk switch inside a scan, drawn as one
 constant jerk, costs up to `Jerk * deltaTime^2 / 8` of velocity, braked off over the stop, twice a
-stop) - which every past-the-target case of a full run measured stays inside. Exit code: 0 passed, 1 failed on known
+stop) - which every case of a full run past its target or a limit stays inside, as long as the jerk
+ramp is at least 20 scans long. Under that the band's reasoning (one switch inside a scan) no longer
+holds, and a stop past it is counted apart too: in a full run 14 such cases, every one gone when the
+scan is cut ten times finer. Exit code: 0 passed, 1 failed on known
 defects only, 2 a regression or a new failure, plus 4 when there was an emergency.
 
 The core itself is `src/TrajectoryGenerator.h` and `src/TrajectoryGenerator.c` — the motion — plus

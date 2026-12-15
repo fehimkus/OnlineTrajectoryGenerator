@@ -448,8 +448,10 @@ times it, and a stop has two such switches:
   \text{past} \le \frac{\jmax\,\Delta t^2\,T}{4}.
 \end{equation}
 It falls with the square of the scan. Every stop that went past its goal in a full test run of
-200\,000 cases per test (460) and in every quick case, inside the 20-scan envelope and outside it,
-stays under it; the largest measured is $0.11\,\jmax\Delta t^2 T$.
+200\,000 cases per test (460) and in every quick case stays under it; the largest measured is
+$0.11\,\jmax\Delta t^2 T$. The derivation needs a jerk ramp of many scans: with one of a few scans
+a full run found 14 stops past it, every one gone at a ten times finer scan, and the tests count
+those apart outside the 20-scan envelope.
 
 \begin{figure}[H]
   \centering\includegraphics[width=0.86\linewidth]{ramp.png}

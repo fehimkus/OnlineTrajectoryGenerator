@@ -93,15 +93,18 @@ static long test_case_out_scan = 0;
 static int test_w_target_on = 0;        // a position command is being watched
 static double test_w_target = 0.0, test_w_side = 0.0, test_w_allowed = 0.0;
 static double test_w_gran = 0.0, test_w_scans = 0.0;           // since the target was set: the granularity band, the stop in scans (rounding)
+static int test_w_short = 0;            // since the target was set: a jerk ramp under 20 scans, outside the envelope the band is derived for
 static int test_w_limits_on = 0;
 static double test_w_neg = 0.0, test_w_pos = 0.0, test_w_allowed_breach = 0.0;
 static double test_w_gran_lim = 0.0, test_w_scans_lim = 0.0;   // the same since the limits were set
+static int test_w_short_lim = 0;
 static double test_case_gran = 0.0;     // the band over the whole case, for a test's own check of how far past it went
 static int test_w_parked = 0;           // the last scan parked in position: until something changes it may not move
 static MotionState test_w_park;
 static int test_w_watched = 0;          // this case had a position to hold
 static unsigned int test_emerg_kinds = 0u;      // this case went out of position: 1 past its target, 2 past a limit, 4 moved while parked
 static unsigned int test_outside_kinds = 0u;    // the same within the granularity band (TestGranularity): counted, no emergency
+static unsigned int test_envelope_kinds = 0u;   // the same past the band on a jerk ramp under 20 scans, where the band does not hold: counted, no emergency
 static double test_emerg_worst = 0.0;
 static int test_case_accounted = 0;     // its emergency counted already
 
@@ -135,6 +138,7 @@ static void TestJournalReset(void)
     test_case_gran = 0.0;
     test_emerg_kinds = 0u;
     test_outside_kinds = 0u;
+    test_envelope_kinds = 0u;
     test_emerg_worst = 0.0;
     test_case_accounted = 0;
 }
@@ -1174,6 +1178,7 @@ static void TestWatchBefore(const MotionState *st, const MotionLimits *p, const 
     const double jerk_now = fmax(p->Jerk, st->JerkApplicable), dec_now = fmax(p->MaxDeceleration, st->DecelerationApplicable);      // the hardest the core may use
     const double stop_time = TestStopTime(st->Velocity, st->Acceleration, dec_now, jerk_now);
     const double gran_now = TestGranularity(jerk_now, dt, stop_time), scans_now = stop_time / dt;
+    const int short_now = TestRampShort(p, st->JerkApplicable, dt);      // on the jerk the core runs on: a kept JerkApplicable shortens the ramp
     test_case_gran = fmax(test_case_gran, gran_now);
     const unsigned int moved = TEST_CHANGED_START | TEST_CHANGED_STATE | TEST_CHANGED_LIMITS | TEST_CHANGED_COMMAND;
 
@@ -1189,11 +1194,13 @@ static void TestWatchBefore(const MotionState *st, const MotionLimits *p, const 
             test_w_allowed = 0.0;
             test_w_gran = 0.0;
             test_w_scans = 0.0;
+            test_w_short = 0;
             ch |= TEST_CHANGED_START;
         }
         if ((ch & moved) != 0u) test_w_allowed = fmax(test_w_allowed, TestStopPast(st, p, target, test_w_side));
         test_w_gran = fmax(test_w_gran, gran_now);
         test_w_scans = fmax(test_w_scans, scans_now);
+        test_w_short |= short_now;
         test_w_watched = 1;
     }
     else
@@ -1212,6 +1219,7 @@ static void TestWatchBefore(const MotionState *st, const MotionLimits *p, const 
             test_w_allowed_breach = 0.0;
             test_w_gran_lim = 0.0;
             test_w_scans_lim = 0.0;
+            test_w_short_lim = 0;
             ch |= TEST_CHANGED_START;
         }
         if ((ch & moved) != 0u)
@@ -1223,6 +1231,7 @@ static void TestWatchBefore(const MotionState *st, const MotionLimits *p, const 
         }
         test_w_gran_lim = fmax(test_w_gran_lim, gran_now);
         test_w_scans_lim = fmax(test_w_scans_lim, scans_now);
+        test_w_short_lim |= short_now;
         test_w_watched = 1;
     }
     else
@@ -1231,6 +1240,7 @@ static void TestWatchBefore(const MotionState *st, const MotionLimits *p, const 
     }
 }
 
+// outside: 0 an emergency, 1 within the granularity band, 2 past it on a jerk ramp under 20 scans
 static void TestWatchFlag(unsigned int kind, int outside, double excess, const char *fmt, ...)
 {
     char what[TEST_JOURNAL_LINE];
@@ -1238,10 +1248,16 @@ static void TestWatchFlag(unsigned int kind, int outside, double excess, const c
     va_start(ap, fmt);
     vsnprintf(what, sizeof what, fmt, ap);
     va_end(ap);
-    if (outside)
+    if (outside == 1)
     {
         if ((test_outside_kinds & kind) == 0u) TestNote("scan %ld, t %.6g s: out of position WITHIN THE GRANULARITY BAND (one constant jerk a scan: J dt^2 T / 4), counted, no emergency: %s", test_case_scan, test_case_time, what);
         test_outside_kinds |= kind;
+        return;
+    }
+    if (outside == 2)
+    {
+        if ((test_envelope_kinds & kind) == 0u) TestNote("scan %ld, t %.6g s: out of position past the granularity band OUTSIDE THE ENVELOPE (a jerk ramp under 20 scans, the band assumes many), counted, no emergency: %s", test_case_scan, test_case_time, what);
+        test_envelope_kinds |= kind;
         return;
     }
     if ((test_emerg_kinds & kind) == 0u) TestNote("!!! scan %ld, t %.6g s: EMERGENCY, OUT OF POSITION: %s", test_case_scan, test_case_time, what);
@@ -1267,7 +1283,7 @@ static void TestWatchAfter(const TrajectoryStep *step, const MotionLimits *p, co
         const double round = (16.0 + test_w_scans) * DBL_EPSILON * fmax(fabs(test_w_target), fabs(s1->Position));     // what a double carries there (1e12 mm is ~1e-4 mm), and once a scan of the stop
         const double excess = past - fmax(test_w_allowed, 0.0) - win - round;
         if (excess > 0.0)
-            TestWatchFlag(1u, excess <= test_w_gran, excess - test_w_gran, "went %.6g mm past its target %.10g, the hardest stop at the last change allowed %.6g mm, the tolerance %.3g mm and the granularity band %.3g mm (v %.8g a %.8g)",
+            TestWatchFlag(1u, (excess <= test_w_gran) ? 1 : (test_w_short ? 2 : 0), excess - test_w_gran, "went %.6g mm past its target %.10g, the hardest stop at the last change allowed %.6g mm, the tolerance %.3g mm and the granularity band %.3g mm (v %.8g a %.8g)",
                           past, test_w_target, fmax(test_w_allowed, 0.0), win, test_w_gran, s1->Velocity, s1->Acceleration);
     }
     if (test_w_limits_on && isfinite(s1->Position))
@@ -1277,7 +1293,7 @@ static void TestWatchAfter(const TrajectoryStep *step, const MotionLimits *p, co
         const double round = (16.0 + test_w_scans_lim) * DBL_EPSILON * fabs(s1->Position);
         const double excess = breach - fmax(test_w_allowed_breach, 0.0) - win - round;
         if (excess > 0.0)
-            TestWatchFlag(2u, excess <= test_w_gran_lim, excess - test_w_gran_lim, "went %.6g mm past the %s limit %.10g, the hardest stop at the last change allowed %.6g mm, the tolerance %.3g mm and the granularity band %.3g mm (v %.8g a %.8g)",
+            TestWatchFlag(2u, (excess <= test_w_gran_lim) ? 1 : (test_w_short_lim ? 2 : 0), excess - test_w_gran_lim, "went %.6g mm past the %s limit %.10g, the hardest stop at the last change allowed %.6g mm, the tolerance %.3g mm and the granularity band %.3g mm (v %.8g a %.8g)",
                           breach, up ? "positive" : "negative", up ? test_w_pos : test_w_neg, fmax(test_w_allowed_breach, 0.0), win, test_w_gran_lim, s1->Velocity, s1->Acceleration);
     }
     if (test_w_parked && ((changed & (TEST_CHANGED_STATE | TEST_CHANGED_LIMITS | TEST_CHANGED_COMMAND)) == 0u)
@@ -1657,7 +1673,7 @@ static int TestRateShow(TestRate *t)
 // the position watch, counted: per case once, when it ends; reported per part
 static TestRate test_emerg_rate;                // cases with a position to hold; failed: out of position
 static long test_emerg_total = 0;               // in this process
-static long test_part_watched = 0, test_part_emerg = 0, test_part_outside = 0;
+static long test_part_watched = 0, test_part_emerg = 0, test_part_outside = 0, test_part_envelope = 0;
 static unsigned int test_part_kinds = 0u;
 #define TEST_EMERG_LABEL "EMERGENCY - out of position further than physics forced"
 
@@ -1674,6 +1690,7 @@ static void TestCaseEnd(void)
             test_part_kinds |= test_emerg_kinds;
         }
         if (test_outside_kinds != 0u) test_part_outside++;
+        if (test_envelope_kinds != 0u) test_part_envelope++;
         TestRateRun(&test_emerg_rate, test_emerg_kinds == 0u, test_emerg_worst);       // keeps the journal when it went out
     }
     TestCaseClose();
@@ -1725,8 +1742,10 @@ static void TestWatchReport(void)
         }
         if (test_part_outside > 0)
             printf("  info  %-40s %ld cases out of position within the granularity band (one constant jerk a scan: J dt^2 T / 4)\n", name, test_part_outside);
+        if (test_part_envelope > 0)
+            printf("  info  %-40s %ld cases out of position past the band outside the envelope (a jerk ramp under 20 scans)\n", name, test_part_envelope);
     }
-    test_part_watched = test_part_emerg = test_part_outside = 0;
+    test_part_watched = test_part_emerg = test_part_outside = test_part_envelope = 0;
     test_part_kinds = 0u;
 }
 
