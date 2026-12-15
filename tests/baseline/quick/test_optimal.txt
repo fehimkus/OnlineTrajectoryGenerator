@@ -16,7 +16,7 @@
 91 91 0 ordinary axes, 0.1 ms: velocity | x param
 91 91 0 ordinary axes, 0.1 ms: kinematics | rel
 91 91 0 ordinary axes, 0.1 ms: status | scans
-364 364 0 everything, ramps to 2 ms, 1 ms: | of the shortest time
+361 364 0.012847756409614094 everything, ramps to 2 ms, 1 ms: | of the shortest time
 364 364 0 everything, ramps to 2 ms, 1 ms: jerk | x param
 364 364 0 everything, ramps to 2 ms, 1 ms: acceleration | x param
 364 364 0 everything, ramps to 2 ms, 1 ms: velocity | x param

@@ -30,11 +30,16 @@ void MotionLimitsInit(MotionLimits *limits)
 
 // what a brake on (max_dec, jerk) needs that does not depend on the state. the jerk search asks for
 // a brake distance on the same pair up to ~17 times a scan, so these are worked out once - each with
-// exactly the expression the branches below used to write out, so every result stays bit for bit
+// exactly the expression the branches below write out, so the set and the branches give the same bits.
+// a division by the jerk or max_dec is a multiply by its reciprocal, worked out once per pair (decided,
+// user): without a double fpu a division is a soft call, and this changes the last bits only
 typedef struct
 {
     double max_dec;
     double jerk;
+    double inv_jerk;            // 1 / jerk, 1 / max_dec and 1 / (2 * jerk): every division of the brake a multiply
+    double inv_max_dec;
+    double inv_two_jerk;
     double dec_sq_jerk;         // velocity above which a brake from a = 0 reaches max_dec
     double half_dec_sq_jerk;    // velocity the final jerk phase takes off, max_dec -> 0
     double t_dec;               // time for the acceleration 0 <-> max_dec
@@ -49,11 +54,15 @@ typedef struct
 static inline BrakeConstants MakeBrakeConstants(double max_dec, double jerk)
 {
     BrakeConstants b;
+    const double inv_jerk = Div(1.0, jerk);
     b.max_dec = max_dec;
     b.jerk = jerk;
-    b.dec_sq_jerk = Div((max_dec * max_dec), jerk);
-    b.half_dec_sq_jerk = Div((0.5 * max_dec * max_dec), jerk);
-    b.t_dec = Div(max_dec, jerk);
+    b.inv_jerk = inv_jerk;
+    b.inv_max_dec = Div(1.0, max_dec);
+    b.inv_two_jerk = Div(1.0, (2.0 * jerk));
+    b.dec_sq_jerk = ((max_dec * max_dec) * inv_jerk);
+    b.half_dec_sq_jerk = ((0.5 * max_dec * max_dec) * inv_jerk);
+    b.t_dec = (max_dec * inv_jerk);
     b.x_build = ((1.0 / 6.0) * jerk * b.t_dec * b.t_dec * b.t_dec);
     b.v_build = (0.5 * jerk * b.t_dec * b.t_dec);
     b.x_release = ((1.0 / 6.0) * max_dec * b.t_dec * b.t_dec);
@@ -69,9 +78,10 @@ static inline BrakeConstants MakeBrakeConstants(double max_dec, double jerk)
 #define BRAKE_TERM(b, field, expr) (((b) != 0) ? ((b)->field) : (expr))
 
 // distance the axis covers if it starts braking right now, until standstill. magnitude, always
-// positive. only needs the state and the two limits the braking phases use. one tree, inlined into
-// the two ways below; with b a constant there, each comes out as if written for its case alone
-HOT_INLINE double BrakeBody(const BrakeConstants *b, double max_dec, double jerk, double cur_vel, double cur_acc)
+// positive. only needs the state and the two limits the braking phases use, and their reciprocals.
+// one tree, inlined into the two ways below; with b a constant there, each comes out as if written
+// for its case alone
+HOT_INLINE double BrakeBody(const BrakeConstants *b, double max_dec, double jerk, double inv_jerk, double inv_max_dec, double cur_vel, double cur_acc)
 {
     const double acc_abs = Abs(cur_acc);
     const double vel_abs = Abs(cur_vel);
@@ -86,20 +96,20 @@ HOT_INLINE double BrakeBody(const BrakeConstants *b, double max_dec, double jerk
     {
         // first the speeding up has to be stopped, that is the acceleration has to be zeroed.
         signvelocity = (cur_vel < 0.0) ? 1 : -1;        // velocity direction matters for the jerk
-        t1 = Div(acc_abs, jerk);        // time it takes to zero the current acceleration
-        x1 = (cur_vel * t1) + (0.5 * cur_acc * t1 * t1) + Div(signvelocity, 6.0) * jerk * t1 * t1 * t1;      //distance covered while the acceleration is zeroed
+        t1 = (acc_abs * inv_jerk);        // time it takes to zero the current acceleration
+        x1 = (cur_vel * t1) + (0.5 * cur_acc * t1 * t1) + (signvelocity * (1.0 / 6.0)) * jerk * t1 * t1 * t1;      //distance covered while the acceleration is zeroed
         v1 = cur_vel + (cur_acc * t1) + (0.5 * signvelocity * jerk * t1 * t1);      // velocity reached once the acceleration is zero
 
         const double x1_abs = Abs(x1);     // the braking phases below run on magnitudes, same as the slowing down branch
         const double v1_abs = Abs(v1);
 
-        if (v1_abs > BRAKE_TERM(b, dec_sq_jerk, Div((max_dec * max_dec), jerk)))        // can the velocity reached at zero acceleration be killed without hitting max deceleration?
+        if (v1_abs > BRAKE_TERM(b, dec_sq_jerk, ((max_dec * max_dec) * inv_jerk)))        // can the velocity reached at zero acceleration be killed without hitting max deceleration?
         {
-            t2 = BRAKE_TERM(b, t_dec, Div(max_dec, jerk));        // time for acceleration 0 -> -max_dec
+            t2 = BRAKE_TERM(b, t_dec, (max_dec * inv_jerk));        // time for acceleration 0 -> -max_dec
             x2 = (v1_abs * t2) - BRAKE_TERM(b, x_build, ((1.0 / 6.0) * jerk * t2 * t2 * t2));     // distance covered in this phase
             v2 = v1_abs - BRAKE_TERM(b, v_build, (0.5 * jerk * t2 * t2));       // velocity left once we sit on max_dec
 
-            t3 = Div((v2 - BRAKE_TERM(b, half_dec_sq_jerk, Div((0.5 * max_dec * max_dec), jerk))), max_dec);     // time spent at constant max_dec
+            t3 = ((v2 - BRAKE_TERM(b, half_dec_sq_jerk, ((0.5 * max_dec * max_dec) * inv_jerk))) * inv_max_dec);     // time spent at constant max_dec
             x3 = (v2 * t3) - (0.5 * max_dec * t3 * t3);     // distance covered at constant deceleration
             v3 = v2 - (max_dec * t3);       // velocity left for the final jerk phase
 
@@ -111,7 +121,7 @@ HOT_INLINE double BrakeBody(const BrakeConstants *b, double max_dec, double jerk
         else
         {
             // we never reach max_dec, triangular profile
-            t2 = Sqrt(Div(v1_abs, jerk));       // duration of each jerk half
+            t2 = Sqrt((v1_abs * inv_jerk));       // duration of each jerk half
             x2 = v1_abs * t2;       // total distance of both halves
 
             brake_distance = x1_abs + x2;
@@ -121,7 +131,7 @@ HOT_INLINE double BrakeBody(const BrakeConstants *b, double max_dec, double jerk
     {
         // we are already braking, everything below runs on magnitudes so brake_distance comes out positive
         double vel_critic;      // velocity that will be lost while pulling the acceleration to zero
-        t3 = Div(acc_abs, jerk);       // time it takes to zero the acceleration
+        t3 = (acc_abs * inv_jerk);       // time it takes to zero the acceleration
         vel_critic = (acc_abs * t3) - (BRAKE_TERM(b, half_jerk, (0.5 * jerk)) * t3 * t3);       // velocity calculation, magnitude like vel_abs
 
         if (vel_abs > vel_critic)       // if the velocity is enough to stop the acceleration
@@ -130,19 +140,19 @@ HOT_INLINE double BrakeBody(const BrakeConstants *b, double max_dec, double jerk
             if (acc_abs < max_dec)
             {
                 // we are under the deceleration limit, jerk can still push the deceleration up
-                t1 = Div((max_dec - acc_abs), jerk);        // time to raise the deceleration up to max_dec
+                t1 = ((max_dec - acc_abs) * inv_jerk);        // time to raise the deceleration up to max_dec
                 v1 = vel_abs - (acc_abs * t1) - (BRAKE_TERM(b, half_jerk, (0.5 * jerk)) * t1 * t1);     // velocity left once we sit on max_dec
 
-                if (v1 > BRAKE_TERM(b, half_dec_sq_jerk, Div((0.5 * max_dec * max_dec), jerk)))        // is there velocity left over the final jerk phase?
+                if (v1 > BRAKE_TERM(b, half_dec_sq_jerk, ((0.5 * max_dec * max_dec) * inv_jerk)))        // is there velocity left over the final jerk phase?
                 {
                     // trapezoidal, max_dec is reached and held for a while
                     x1 = (vel_abs * t1) - (0.5 * acc_abs * t1 * t1) - (BRAKE_TERM(b, sixth_jerk, ((1.0 / 6.0) * jerk)) * t1 * t1 * t1);     // distance covered while the deceleration is raised
 
-                    t2 = Div((v1 - BRAKE_TERM(b, half_dec_sq_jerk, Div((0.5 * max_dec * max_dec), jerk))), max_dec);     // time spent at constant max_dec
+                    t2 = ((v1 - BRAKE_TERM(b, half_dec_sq_jerk, ((0.5 * max_dec * max_dec) * inv_jerk))) * inv_max_dec);     // time spent at constant max_dec
                     x2 = (v1 * t2) - (0.5 * max_dec * t2 * t2);     // distance covered at constant deceleration
                     v2 = v1 - (max_dec * t2);       // velocity left for the final jerk phase
 
-                    t3 = BRAKE_TERM(b, t_dec, Div(max_dec, jerk));        // time for deceleration max_dec -> 0
+                    t3 = BRAKE_TERM(b, t_dec, (max_dec * inv_jerk));        // time for deceleration max_dec -> 0
                     x3 = BRAKE_TERM(b, x_release, ((1.0 / 6.0) * max_dec * t3 * t3));       // velocity drops exactly to zero here
 
                     brake_distance = x1 + x2 + x3;
@@ -152,11 +162,11 @@ HOT_INLINE double BrakeBody(const BrakeConstants *b, double max_dec, double jerk
                     // triangular, max_dec is never reached, the deceleration peaks below it
                     double acc_peak = Sqrt((jerk * vel_abs) + (0.5 * acc_abs * acc_abs));       // highest deceleration this profile reaches
 
-                    t1 = Div((acc_peak - acc_abs), jerk);       // time to raise the deceleration up to the peak
+                    t1 = ((acc_peak - acc_abs) * inv_jerk);       // time to raise the deceleration up to the peak
                     x1 = (vel_abs * t1) - (0.5 * acc_abs * t1 * t1) - (BRAKE_TERM(b, sixth_jerk, ((1.0 / 6.0) * jerk)) * t1 * t1 * t1);     // distance covered while the deceleration is raised
                     v1 = vel_abs - (acc_abs * t1) - (BRAKE_TERM(b, half_jerk, (0.5 * jerk)) * t1 * t1);     // velocity left at the peak
 
-                    t2 = Div(acc_peak, jerk);       // time for deceleration acc_peak -> 0
+                    t2 = (acc_peak * inv_jerk);       // time for deceleration acc_peak -> 0
                     x2 = ((1.0 / 6.0) * acc_peak * t2 * t2);      // velocity drops exactly to zero here
 
                     brake_distance = x1 + x2;
@@ -165,16 +175,16 @@ HOT_INLINE double BrakeBody(const BrakeConstants *b, double max_dec, double jerk
             else if (acc_abs > max_dec)
             {
                 // we are over the deceleration limit, jerk has to pull the deceleration back down to max_dec
-                t1 = Div((acc_abs - max_dec), jerk);        // time to lower the deceleration down to max_dec
+                t1 = ((acc_abs - max_dec) * inv_jerk);        // time to lower the deceleration down to max_dec
                 x1 = (vel_abs * t1) - (0.5 * acc_abs * t1 * t1) + (BRAKE_TERM(b, sixth_jerk, ((1.0 / 6.0) * jerk)) * t1 * t1 * t1);        // distance covered while the deceleration is lowered
                 v1 = vel_abs - (acc_abs * t1) + (BRAKE_TERM(b, half_jerk, (0.5 * jerk)) * t1 * t1);     // velocity left once we sit on max_dec
 
                 // vel_abs > vel_critic already guarantees v1 > 0.5*max_dec^2/jerk, so max_dec is always held
-                t2 = Div((v1 - BRAKE_TERM(b, half_dec_sq_jerk, Div((0.5 * max_dec * max_dec), jerk))), max_dec);     // time spent at constant max_dec
+                t2 = ((v1 - BRAKE_TERM(b, half_dec_sq_jerk, ((0.5 * max_dec * max_dec) * inv_jerk))) * inv_max_dec);     // time spent at constant max_dec
                 x2 = (v1 * t2) - (0.5 * max_dec * t2 * t2);     // distance covered at constant deceleration
                 v2 = v1 - (max_dec * t2);       // velocity left for the final jerk phase
 
-                t3 = BRAKE_TERM(b, t_dec, Div(max_dec, jerk));        // time for deceleration max_dec -> 0
+                t3 = BRAKE_TERM(b, t_dec, (max_dec * inv_jerk));        // time for deceleration max_dec -> 0
                 x3 = BRAKE_TERM(b, x_release, ((1.0 / 6.0) * max_dec * t3 * t3));       // velocity drops exactly to zero here
 
                 brake_distance = x1 + x2 + x3;
@@ -182,11 +192,11 @@ HOT_INLINE double BrakeBody(const BrakeConstants *b, double max_dec, double jerk
             else
             {
                 // we already sit exactly on max_dec, no jerk phase needed to get there
-                t2 = Div((vel_abs - BRAKE_TERM(b, half_dec_sq_jerk, Div((0.5 * max_dec * max_dec), jerk))), max_dec);        // time spent at constant max_dec
+                t2 = ((vel_abs - BRAKE_TERM(b, half_dec_sq_jerk, ((0.5 * max_dec * max_dec) * inv_jerk))) * inv_max_dec);        // time spent at constant max_dec
                 x2 = (vel_abs * t2) - (0.5 * max_dec * t2 * t2);        // distance covered at constant deceleration
                 v2 = vel_abs - (max_dec * t2);      // velocity left for the final jerk phase
 
-                t3 = BRAKE_TERM(b, t_dec, Div(max_dec, jerk));        // time for deceleration max_dec -> 0
+                t3 = BRAKE_TERM(b, t_dec, (max_dec * inv_jerk));        // time for deceleration max_dec -> 0
                 x3 = BRAKE_TERM(b, x_release, ((1.0 / 6.0) * max_dec * t3 * t3));       // velocity drops exactly to zero here
 
                 brake_distance = x2 + x3;
@@ -204,7 +214,7 @@ HOT_INLINE double BrakeBody(const BrakeConstants *b, double max_dec, double jerk
             }
             else
             {
-                t1 = Div(acc_abs, jerk);        // cannot happen while vel_abs < vel_critic, the discriminant stays positive
+                t1 = (acc_abs * inv_jerk);        // cannot happen while vel_abs < vel_critic, the discriminant stays positive
             }
 
             x1 = (vel_abs * t1) - (0.5 * acc_abs * t1 * t1) + (BRAKE_TERM(b, sixth_jerk, ((1.0 / 6.0) * jerk)) * t1 * t1 * t1);     // distance covered until standstill
@@ -214,7 +224,7 @@ HOT_INLINE double BrakeBody(const BrakeConstants *b, double max_dec, double jerk
         else        // if the velocity is exactly enough to stop the acceleration
         {
             // zeroing the deceleration lands the velocity exactly on zero, nothing else to do
-            t1 = Div(acc_abs, jerk);        // time for deceleration acc_abs -> 0
+            t1 = (acc_abs * inv_jerk);        // time for deceleration acc_abs -> 0
             x1 = ((1.0 / 6.0) * acc_abs * t1 * t1);       // velocity drops exactly to zero here
 
             brake_distance = x1;
@@ -230,16 +240,16 @@ HOT_INLINE double BrakeBody(const BrakeConstants *b, double max_dec, double jerk
         else if (acc_abs == 0.0)
         {
             // constant velocity, the braking profile starts straight from vel_abs
-            if (vel_abs > BRAKE_TERM(b, dec_sq_jerk, Div((max_dec * max_dec), jerk)))     // is max_dec reached at all?
+            if (vel_abs > BRAKE_TERM(b, dec_sq_jerk, ((max_dec * max_dec) * inv_jerk)))     // is max_dec reached at all?
             {
-                t1 = BRAKE_TERM(b, t_dec, Div(max_dec, jerk));        // time for acceleration 0 -> -max_dec
+                t1 = BRAKE_TERM(b, t_dec, (max_dec * inv_jerk));        // time for acceleration 0 -> -max_dec
                 x1 = (vel_abs * t1) - BRAKE_TERM(b, x_build, ((1.0 / 6.0) * jerk * t1 * t1 * t1));        // distance covered while the deceleration is raised
                 v1 = vel_abs - BRAKE_TERM(b, v_build, (0.5 * jerk * t1 * t1));      // velocity left once we sit on max_dec
 
-                t2 = Div((v1 - BRAKE_TERM(b, half_dec_sq_jerk, Div((0.5 * max_dec * max_dec), jerk))), max_dec);     // time spent at constant max_dec
+                t2 = ((v1 - BRAKE_TERM(b, half_dec_sq_jerk, ((0.5 * max_dec * max_dec) * inv_jerk))) * inv_max_dec);     // time spent at constant max_dec
                 x2 = (v1 * t2) - (0.5 * max_dec * t2 * t2);     // distance covered at constant deceleration
 
-                t3 = BRAKE_TERM(b, t_dec, Div(max_dec, jerk));        // time for deceleration max_dec -> 0
+                t3 = BRAKE_TERM(b, t_dec, (max_dec * inv_jerk));        // time for deceleration max_dec -> 0
                 x3 = BRAKE_TERM(b, x_release, ((1.0 / 6.0) * max_dec * t3 * t3));       // velocity drops exactly to zero here
 
                 brake_distance = x1 + x2 + x3;      // trapezoidal profile
@@ -247,7 +257,7 @@ HOT_INLINE double BrakeBody(const BrakeConstants *b, double max_dec, double jerk
             else
             {
                 // we never reach max_dec, triangular profile
-                t1 = Sqrt(Div(vel_abs, jerk));      // duration of each jerk half
+                t1 = Sqrt((vel_abs * inv_jerk));      // duration of each jerk half
                 x1 = vel_abs * t1;      // total distance of both halves
 
                 brake_distance = x1;
@@ -257,17 +267,17 @@ HOT_INLINE double BrakeBody(const BrakeConstants *b, double max_dec, double jerk
         {
             // standing still but the acceleration is not zero, the axis is about to run away.
             // the jerk has to kill that acceleration first and the axis picks up velocity on the way
-            t1 = Div(acc_abs, jerk);        // time it takes to zero the current acceleration
+            t1 = (acc_abs * inv_jerk);        // time it takes to zero the current acceleration
             x1 = ((1.0 / 3.0) * acc_abs * t1 * t1);       // distance covered while the acceleration is zeroed
             v1 = (0.5 * acc_abs * t1);      // velocity picked up on the way, magnitude
 
-            if (v1 > BRAKE_TERM(b, dec_sq_jerk, Div((max_dec * max_dec), jerk)))      // is max_dec reached at all?
+            if (v1 > BRAKE_TERM(b, dec_sq_jerk, ((max_dec * max_dec) * inv_jerk)))      // is max_dec reached at all?
             {
-                t2 = BRAKE_TERM(b, t_dec, Div(max_dec, jerk));        // time for acceleration 0 -> -max_dec
+                t2 = BRAKE_TERM(b, t_dec, (max_dec * inv_jerk));        // time for acceleration 0 -> -max_dec
                 x2 = (v1 * t2) - BRAKE_TERM(b, x_build, ((1.0 / 6.0) * jerk * t2 * t2 * t2));     // distance covered while the deceleration is raised
                 v2 = v1 - BRAKE_TERM(b, v_build, (0.5 * jerk * t2 * t2));       // velocity left once we sit on max_dec
 
-                t3 = Div((v2 - BRAKE_TERM(b, half_dec_sq_jerk, Div((0.5 * max_dec * max_dec), jerk))), max_dec);     // time spent at constant max_dec
+                t3 = ((v2 - BRAKE_TERM(b, half_dec_sq_jerk, ((0.5 * max_dec * max_dec) * inv_jerk))) * inv_max_dec);     // time spent at constant max_dec
                 x3 = (v2 * t3) - (0.5 * max_dec * t3 * t3);     // distance covered at constant deceleration
 
                 x4 = BRAKE_TERM(b, x_release, ((1.0 / 6.0) * max_dec * t2 * t2));       // velocity drops exactly to zero here
@@ -277,7 +287,7 @@ HOT_INLINE double BrakeBody(const BrakeConstants *b, double max_dec, double jerk
             else
             {
                 // we never reach max_dec, triangular profile
-                t2 = Sqrt(Div(v1, jerk));       // duration of each jerk half
+                t2 = Sqrt((v1 * inv_jerk));       // duration of each jerk half
                 x2 = v1 * t2;       // total distance of both halves
 
                 brake_distance = x1 + x2;
@@ -293,14 +303,14 @@ HOT_INLINE double BrakeBody(const BrakeConstants *b, double max_dec, double jerk
 // one pair, many states: the jerk search, the park, the entry brake distance. the hot path of the core
 static double BrakeOn(const BrakeConstants *b, double cur_vel, double cur_acc)
 {
-    return BrakeBody(b, b->max_dec, b->jerk, cur_vel, cur_acc);
+    return BrakeBody(b, b->max_dec, b->jerk, b->inv_jerk, b->inv_max_dec, cur_vel, cur_acc);
 }
 
-// a pair asked once, or one that changes every call (StopFits): every term written out where its
-// branch needs it - a full set there measured 6 % on the worst scans, 3 divisions a call
+// a pair asked once, or one that changes every call (StopFits): the two reciprocals worked out here,
+// every other term where its branch needs it - a full set there measured 6 % on the worst scans
 static double CalcBrakeDistance(double cur_vel, double cur_acc, double max_dec, double jerk)
 {
-    return BrakeBody(0, max_dec, jerk, cur_vel, cur_acc);
+    return BrakeBody(0, max_dec, jerk, Div(1.0, jerk), Div(1.0, max_dec), cur_vel, cur_acc);
 }
 
 // the external entry
@@ -320,6 +330,8 @@ typedef struct
     double dt;
     double vel_base;            // leading terms of the end-of-scan polynomials, the same for every jerk tried
     double pos_base;
+    double half_dt_sq;          // dt^2 / 2 and dt^3 / 6, the factors of the jerk in the end-of-scan velocity and position
+    double sixth_dt_cu;
     double diff_pos;            // distance left to the target, negative when there is no target
     double max_dec;
     double max_vel;             // MaxVelocity: the bound the other way, where a turned axis may not settle past
@@ -329,7 +341,7 @@ typedef struct
     double neg_limit;
     double pos_limit;
     double breach_now;          // how far outside a software limit the axis already is
-    int brake_down;             // the axis moves along the frame, so braking it is a negative jerk
+    int brake_down;            // the axis moves along the frame, so braking it is a negative jerk
 } ScanFrame;
 
 static ScanFrame MakeFrame(const MotionState *state, const MotionLimits *limits, double deltaTime,
@@ -342,10 +354,13 @@ static ScanFrame MakeFrame(const MotionState *state, const MotionLimits *limits,
     f.acc_dir = state->Acceleration * dir;
     f.dt = deltaTime;
 
-    // loop invariants of the three polynomials, hoisted without regrouping anything: the originals
-    // summed left to right, so splitting off the leading terms keeps every bit identical
+    // loop invariants of the three polynomials. the leading terms split off without regrouping: the
+    // originals sum left to right. the powers of dt are regrouped (decided, user): j * (dt^2 / 2) in
+    // the search, ((0.5 * j) * dt) * dt in the integration, so the two may differ in the last bit
     f.vel_base = f.vel_dir + (f.acc_dir * deltaTime);
     f.pos_base = (f.vel_dir * deltaTime) + (0.5 * f.acc_dir * deltaTime * deltaTime);
+    f.half_dt_sq = (0.5 * deltaTime * deltaTime);
+    f.sixth_dt_cu = ((1.0 / 6.0) * deltaTime * deltaTime * deltaTime);
     f.diff_pos = diff_pos;
     f.max_dec = max_dec;
     f.max_vel = limits->MaxVelocity;
@@ -353,7 +368,8 @@ static ScanFrame MakeFrame(const MotionState *state, const MotionLimits *limits,
     f.acc_limit_up = (f.vel_dir < 0.0) ? max_dec : max_acc;         // an acceleration along the frame speeds the axis up unless it is still running the other way
     f.acc_floor = -((f.vel_dir > 0.0) ? max_dec : max_acc);         // one against it slows the axis down unless it is still running the other way
 
-    // software limits are honoured by asking where the axis comes to rest, not where it is now
+    // software limits: the room J_applicable's stop has to them, and how far outside the axis already is.
+    // the search does not ask them, they are kept by clamping the goal (Scan)
     f.limits_on = (limits->PositiveLimit > limits->NegativeLimit);
     f.neg_limit = limits->NegativeLimit;
     f.pos_limit = limits->PositiveLimit;
@@ -363,87 +379,71 @@ static ScanFrame MakeFrame(const MotionState *state, const MotionLimits *limits,
     return f;
 }
 
-// whether the end-of-scan state jerk_try leads to still honours the velocity bound, the target and
-// the software limits, with every brake after it planned on jerk. the acceleration bounds are not
-// asked here: the search solves them for the jerk before it tries one. every quantity is worked out
+// whether the end-of-scan state jerk_try leads to still honours the velocity bound and the target,
+// with every brake after it planned on jerk. the software limits are not asked: they are kept by
+// clamping the goal (Scan), a test here would fail for a jerk too small and break the search's
+// one-interval assumption. the acceleration bounds are not asked either: the search solves them for
+// the jerk before it tries one. every quantity is worked out
 // only once the tests before it have passed: a jerk that already fails never pays for the rest
 HOT_INLINE int JerkHolds(const ScanFrame *f, const BrakeConstants *b, double jerk_try, double vel_bound)
 {
     const double dt = f->dt;
     const double acc_end = f->acc_dir + (jerk_try * dt);
-    const double vel_end = f->vel_base + (0.5 * jerk_try * dt * dt);
+    const double vel_end = f->vel_base + (jerk_try * f->half_dt_sq);
     const int has_target = (f->diff_pos >= 0.0);
 
-    const int settles = ((vel_end + Div((acc_end * Abs(acc_end)), b->two_jerk)) <= vel_bound);       // where the velocity settles once that acceleration is nulled
+    const int settles = ((vel_end + ((acc_end * Abs(acc_end)) * b->inv_two_jerk)) <= vel_bound);       // where the velocity settles once that acceleration is nulled
 
     if (!settles)
     {
         return 0;
     }
-    if (!has_target && !f->limits_on)       // nothing to stop on, the brake distance is never asked for
+    if (!has_target)        // nothing to stop on, the brake distance is never asked for
     {
         return 1;
     }
 
-    const double pos_end = f->pos_base + ((1.0 / 6.0) * jerk_try * dt * dt * dt);
-    const double diff_end = has_target ? (f->diff_pos - pos_end) : 0.0;        // distance still left to the target after this scan
+    const double pos_end = f->pos_base + (jerk_try * f->sixth_dt_cu);
+    const double diff_end = (f->diff_pos - pos_end);        // distance still left to the target after this scan
 
-    if (has_target && !(diff_end >= 0.0))       // past the target by the end of the scan: no stop brings that back
+    if (!(diff_end >= 0.0))     // past the target by the end of the scan: no stop brings that back
     {
         return 0;
     }
 
     const double brake_end = BrakeOn(b, vel_end, acc_end);
+    double reach_end;       // furthest the stop gets towards the target, from pos_end
 
-    if (has_target)     // there is a target to stop on
+    if (vel_end >= 0.0)     // running towards the target: the stop ends ahead, a turn after it only goes away
     {
-        double reach_end;       // furthest the stop gets towards the target, from pos_end
+        reach_end = brake_end;
+    }
+    else        // running away
+    {
+        const double acc_turn_sq = (acc_end * acc_end) - (b->two_jerk * (-vel_end));      // acceleration left when the velocity reaches zero, squared
 
-        if (vel_end >= 0.0)     // running towards the target: the stop ends ahead, a turn after it only goes away
+        if ((acc_end > 0.0) && (acc_turn_sq > 0.0))       // braked too hard: turns round with an acceleration still on
         {
-            reach_end = brake_end;
+            reach_end = (-brake_end) + BrakeOn(b, 0.0, Sqrt(acc_turn_sq));      // back from the turn until the acceleration is null and braked
         }
-        else        // running away
+        else        // the stop ends behind with nothing left to turn it round
         {
-            const double acc_turn_sq = (acc_end * acc_end) - (b->two_jerk * (-vel_end));      // acceleration left when the velocity reaches zero, squared
-
-            if ((acc_end > 0.0) && (acc_turn_sq > 0.0))       // braked too hard: turns round with an acceleration still on
-            {
-                reach_end = (-brake_end) + BrakeOn(b, 0.0, Sqrt(acc_turn_sq));      // back from the turn until the acceleration is null and braked
-            }
-            else        // the stop ends behind with nothing left to turn it round
-            {
-                reach_end = (-brake_end);
-            }
-        }
-
-        if (!(reach_end <= diff_end))
-        {
-            return 0;
+            reach_end = (-brake_end);
         }
     }
 
-    if (f->limits_on)       // where it would come to rest, signed and back in world coordinates
-    {
-        const double stop_pos = f->cur_pos + (f->dir * (pos_end + ((vel_end < 0.0) ? -brake_end : brake_end)));
-        const double breach_end = dmax(0.0, dmax(f->neg_limit - stop_pos, stop_pos - f->pos_limit));
-
-        // inside the limits, or at least closer to them than it already is - the second half
-        // is what lets an axis that starts outside drive back in instead of being frozen
-        return ((breach_end <= 0.0) || (breach_end < f->breach_now));
-    }
-
-    return 1;
+    return (reach_end <= diff_end);
 }
 
-// whether the hardest stop on jerk keeps to what lies ahead, worked out in the direction the axis moves
-// (vel_way >= 0, acc_way positive while it speeds up): the brake within room plus slack, and with a
-// target the turn too: braked too hard, it reaches v = 0 with an acceleration still on. running away,
-// the way back from there has to stop on the target, diff_pos away (the stop test of JerkHolds);
-// running towards it, there may be no way back beyond slack - the turn throws it away from the target
-OUT_OF_LINE int StopFits(const ScanFrame *f, double vel_way, double acc_way, double jerk, double room, int away, double slack)
+// whether the hardest stop on (max_dec, jerk) keeps to what lies ahead, worked out in the direction the
+// axis moves (vel_way >= 0, acc_way positive while it speeds up): the brake within room plus slack, and
+// the turn too: braked too hard, it reaches v = 0 with an acceleration still on. running away, the way
+// back from there has to stop on the target, diff_pos away (the stop test of JerkHolds); running towards
+// it, there may be no way back beyond slack - the turn throws it away from the target. with no target
+// (room_behind >= 0) the way back may not run past the software limit behind, room_behind away
+OUT_OF_LINE int StopFits(const ScanFrame *f, double vel_way, double acc_way, double max_dec, double jerk, double room, double room_behind, int away, double slack)
 {
-    const double brake = CalcBrakeDistance(vel_way, acc_way, f->max_dec, jerk);
+    const double brake = CalcBrakeDistance(vel_way, acc_way, max_dec, jerk);
 
     if (brake > (room + slack))     // runs on past what lies ahead
     {
@@ -451,10 +451,14 @@ OUT_OF_LINE int StopFits(const ScanFrame *f, double vel_way, double acc_way, dou
     }
     const double acc_turn_sq = (acc_way * acc_way) - (2.0 * jerk * vel_way);       // acceleration left when the velocity reaches zero, squared
 
-    if ((acc_way < 0.0) && (acc_turn_sq > 0.0) && (f->diff_pos >= 0.0))     // braked too hard: turns round with an acceleration still on
+    if ((acc_way < 0.0) && (acc_turn_sq > 0.0) && ((f->diff_pos >= 0.0) || (room_behind >= 0.0)))     // braked too hard: turns round with an acceleration still on
     {
-        const double way_back = CalcBrakeDistance(0.0, Sqrt(acc_turn_sq), f->max_dec, jerk);       // from the turn until that acceleration is null and braked
+        const double way_back = CalcBrakeDistance(0.0, Sqrt(acc_turn_sq), max_dec, jerk);       // from the turn until that acceleration is null and braked
 
+        if (f->diff_pos < 0.0)      // no target: the way back may not run past the limit behind
+        {
+            return (((-brake) + way_back) <= (room_behind + slack));
+        }
         if (away && (((-brake) + way_back) > (f->diff_pos + slack)))     // running away: the way back cannot stop on the target
         {
             return 0;
@@ -467,19 +471,57 @@ OUT_OF_LINE int StopFits(const ScanFrame *f, double vel_way, double acc_way, dou
     return 1;
 }
 
-// the jerk the scan is solved with, J_applicable. it is the parameter whenever the hardest stop the
-// parameter allows still keeps the velocity within MaxVelocity, both ways, and stops short of what
-// lies ahead. a jerk lowered with an acceleration on breaks that: nulling the acceleration takes
-// longer, the velocity runs on past MaxVelocity - or, braking, turns and runs back past it - and the
-// stop runs past the target or a software limit. then it is the smallest jerk that holds them, but
-// never above jerk_cap: the jerk the last scan was solved with. so the axis keeps the jerk it was
-// moving on for as long as the lowered one cannot take over, and never gets one it did not have.
-// worked out in the direction the axis moves, not in the frame: in the frame the hardest stop can be
-// either end of the search interval. a velocity command is no limit worth a harder jerk, and a miss
-// inside the window that decides parking is the scan riding its own boundary, not a jerk too small
-static double ApplicableJerk(const ScanFrame *f, double jerk, double jerk_cap, double max_vel, double pos_window, double vel_window)
+// the smallest value in [fails, holds] whose hardest stop keeps to what lies ahead, by bisection: the
+// jerk (on_jerk) on the deceleration other, or the deceleration on the jerk other - the brake distance
+// and the way back only fall as either grows. bisection's last midpoint below holds is asked first:
+// when it fails so does every one below it and holds is the answer - the common case, kept scan after scan
+static double LeastFitting(const ScanFrame *f, double vel_way, double acc_way, int on_jerk, double fails, double holds,
+                           double other, double room, double room_behind, int away)
 {
-    if (jerk_cap <= jerk)       // the last scan ran on the parameter, nothing to keep
+    double last_mid = fails;        // the last midpoint the bisection asks when every one fails
+
+    for (int i = 0; i < BISECTION_STEPS; i++)
+    {
+        last_mid = 0.5 * (last_mid + holds);        // the expression the bisection writes, so the same bits
+    }
+
+    if (!StopFits(f, vel_way, acc_way, on_jerk ? other : last_mid, on_jerk ? last_mid : other, room, room_behind, away, 0.0))
+    {
+        return holds;       // nothing left to bisect
+    }
+
+    for (int i = 0; (i < BISECTION_STEPS) && (fails < holds); i++)
+    {
+        const double mid = 0.5 * (fails + holds);
+
+        if (StopFits(f, vel_way, acc_way, on_jerk ? other : mid, on_jerk ? mid : other, room, room_behind, away, 0.0))
+        {
+            holds = mid;
+        }
+        else
+        {
+            fails = mid;
+        }
+    }
+    return holds;
+}
+
+// the jerk the scan is solved with, J_applicable, and through dec_app the deceleration. each is the
+// parameter unless a lowered one cannot take over yet. the jerk for the velocity: lowered with an
+// acceleration on, nulling it takes longer and the velocity runs on past MaxVelocity - or, braking,
+// turns and runs back past it - so it is the smallest jerk that holds MaxVelocity. for the stop
+// (decided, user): a lowered Jerk or MaxDeceleration whose hardest stop ends past the target or a
+// software limit is not taken over, just enough of the old one - never above what the last scan was
+// solved with (jerk_cap, dec_cap) - the jerk giving way first. so the axis keeps what it was moving on for as
+// long as the lowered one cannot take over, and never gets one it did not have. worked out in the
+// direction the axis moves, not in the frame: in the frame the hardest stop can be either end of the
+// search interval. a velocity command is no limit worth a harder jerk, and a miss inside the window
+// that decides parking is the scan riding its own boundary, not a value too small
+static double ApplicableJerk(const ScanFrame *f, double jerk, double jerk_cap, double dec, double dec_cap, double max_vel, double pos_window, double vel_window, double *dec_app)
+{
+    *dec_app = dec;
+
+    if ((jerk_cap <= jerk) && (dec_cap <= dec))       // the last scan ran on the parameters, nothing to keep
     {
         return jerk;
     }
@@ -487,26 +529,31 @@ static double ApplicableJerk(const ScanFrame *f, double jerk, double jerk_cap, d
     const double way = f->brake_down ? 1.0 : -1.0;        // the way the axis moves, in the frame
     const double vel_way = way * f->vel_dir;               // its speed
     const double acc_way = way * f->acc_dir;               // its acceleration, positive while it speeds up
-    const double settle = vel_way + Div((acc_way * Abs(acc_way)), (2.0 * jerk));       // where the velocity settles once the acceleration is nulled on the parameter
     double jerk_app = jerk;
 
-    if ((acc_way > 0.0) && (vel_way >= max_vel))       // at or past MaxVelocity and still speeding up: null it as hard as it may
+    if (jerk_cap > jerk)        // a jerk kept: the velocity it needs
     {
-        jerk_app = jerk_cap;
-    }
-    else if ((acc_way > 0.0) && (settle > (max_vel + vel_window)))     // speeding up, would settle past MaxVelocity
-    {
-        jerk_app = dmin(jerk_cap, Div((acc_way * acc_way), (2.0 * (max_vel - vel_way))));
-    }
-    else if ((acc_way < 0.0) && (settle < (-max_vel - vel_window)))    // braking, would turn and settle past MaxVelocity the other way
-    {
-        jerk_app = dmin(jerk_cap, Div((acc_way * acc_way), (2.0 * (max_vel + vel_way))));
+        const double settle = vel_way + Div((acc_way * Abs(acc_way)), (2.0 * jerk));       // where the velocity settles once the acceleration is nulled on the parameter
+
+        if ((acc_way > 0.0) && (vel_way >= max_vel))       // at or past MaxVelocity and still speeding up: null it as hard as it may
+        {
+            jerk_app = jerk_cap;
+        }
+        else if ((acc_way > 0.0) && (settle > (max_vel + vel_window)))     // speeding up, would settle past MaxVelocity
+        {
+            jerk_app = dmin(jerk_cap, Div((acc_way * acc_way), (2.0 * (max_vel - vel_way))));
+        }
+        else if ((acc_way < 0.0) && (settle < (-max_vel - vel_window)))    // braking, would turn and settle past MaxVelocity the other way
+        {
+            jerk_app = dmin(jerk_cap, Div((acc_way * acc_way), (2.0 * (max_vel + vel_way))));
+        }
     }
 
     // stopping: the room ahead in the direction of motion, to the target or a software limit
     int has_room = 0;
     int away = 0;           // running away from the target: the way back after a turn has to fit too
     double room = 0.0;
+    double room_behind = -1.0;      // with no target, to the software limit behind; negative: not asked
 
     if ((f->diff_pos >= 0.0) && (way > 0.0))        // the target lies ahead: clamped into the software limits, so no limit comes first
     {
@@ -519,39 +566,39 @@ static double ApplicableJerk(const ScanFrame *f, double jerk, double jerk_cap, d
         away = 1;
         room = 0.0;
     }
-    else if (f->limits_on)      // no target: the software limit in the direction of motion
+    else if (f->limits_on)      // no target: the software limit in the direction of motion, and the one behind for a turn
     {
-        const double to_limit = ((way * f->dir) > 0.0) ? (f->pos_limit - f->cur_pos) : (f->cur_pos - f->neg_limit);
+        const int runs_up = ((way * f->dir) > 0.0);     // towards the positive limit
+        const double to_limit = runs_up ? (f->pos_limit - f->cur_pos) : (f->cur_pos - f->neg_limit);
+        const double to_behind = runs_up ? (f->cur_pos - f->neg_limit) : (f->pos_limit - f->cur_pos);
 
         has_room = 1;
         room = dmax(0.0, to_limit);     // outside it and running outwards: every bit of the stop is further out
+        room_behind = dmax(0.0, to_behind);
     }
 
-    if (has_room && !StopFits(f, vel_way, acc_way, jerk_app, room, away, pos_window))
+    // a lowered parameter is taken over only once the hardest stop on it keeps the target and the
+    // software limits; until then just enough of the old one (decided, user): the smallest jerk that
+    // stops it on the new deceleration, and where not even the old jerk does, the old jerk and the
+    // smallest deceleration that does - the jerk gives way first
+    if (has_room && !StopFits(f, vel_way, acc_way, dec, jerk_app, room, room_behind, away, pos_window))
     {
-        if (!StopFits(f, vel_way, acc_way, jerk_cap, room, away, 0.0))       // not even the jerk it had stops it in time: the best it has
+        if ((jerk_app >= jerk_cap) || !StopFits(f, vel_way, acc_way, dec, jerk_cap, room, room_behind, away, 0.0))       // not even the jerk it had stops it on the new deceleration
         {
             jerk_app = jerk_cap;
-        }
-        else        // the smallest jerk that does, brake distance and the way back fall as the jerk grows
-        {
-            double jerk_fails = jerk_app;
-            double jerk_holds = jerk_cap;
 
-            for (int i = 0; i < BISECTION_STEPS; i++)
+            if ((dec_cap > dec) && !StopFits(f, vel_way, acc_way, dec_cap, jerk_cap, room, room_behind, away, 0.0))       // not even the pair it had: the best it has
             {
-                const double jerk_try = 0.5 * (jerk_fails + jerk_holds);
-
-                if (StopFits(f, vel_way, acc_way, jerk_try, room, away, 0.0))
-                {
-                    jerk_holds = jerk_try;
-                }
-                else
-                {
-                    jerk_fails = jerk_try;
-                }
+                *dec_app = dec_cap;
             }
-            jerk_app = jerk_holds;
+            else if (dec_cap > dec)     // the smallest deceleration that does
+            {
+                *dec_app = LeastFitting(f, vel_way, acc_way, 0, dec, dec_cap, jerk_cap, room, room_behind, away);
+            }
+        }
+        else        // the smallest jerk that does
+        {
+            jerk_app = LeastFitting(f, vel_way, acc_way, 1, jerk_app, jerk_cap, dec, room, room_behind, away);
         }
     }
 
@@ -570,6 +617,16 @@ static double SearchJerk(const ScanFrame *f, const BrakeConstants *b, double jer
 
     for (int i = 0; i <= BISECTION_STEPS; i++)      // one extra pass: the first tests the bottom itself
     {
+        if (i == 1)     // the bottom holds: the top next, it holds wherever every midpoint would
+        {
+            const double acc_top1 = acc_dir + (jerk_top * dt);
+
+            if ((acc_top1 <= f->acc_limit_up) && (acc_top1 >= f->acc_floor) && JerkHolds(f, b, jerk_top, vel_bound))
+            {
+                return jerk_top;
+            }
+        }
+
         const double jerk_try = (i == 0) ? jerk_lo : (0.5 * (jerk_lo + jerk_hi));      // on the boundary the hardest stop is the only jerk that holds, and a bisection never reaches it
         const double acc_end = acc_dir + (jerk_try * dt);
 
@@ -584,6 +641,11 @@ static double SearchJerk(const ScanFrame *f, const BrakeConstants *b, double jer
         else
         {
             jerk_hi = jerk_try;
+
+            if (i == 0)     // the bottom fails: every later midpoint would be the bottom again, and fail again
+            {
+                break;
+            }
         }
     }
 
@@ -755,8 +817,6 @@ static TrajectoryStep ScanStep(const ScanFrame *f, const BrakeConstants *b, doub
     {
         ScanFrame relaxed = *f;
         relaxed.diff_pos = (f->diff_pos >= 0.0) ? (f->diff_pos + pos_window) : f->diff_pos;
-        relaxed.neg_limit = f->neg_limit - pos_window;
-        relaxed.pos_limit = f->pos_limit + pos_window;
 
         if (!JerkHolds(&relaxed, b, jerk_cmd, (vel_bound + vel_window)))
         {
@@ -843,10 +903,40 @@ static int StopLimits(const MotionState *state, const MotionLimits *limits, Moti
     return 0;
 }
 
-// a JerkApplicable the core can use: 0 or above, finite. 0 and anything not above Jerk mean the parameter
-static int JerkApplicableUsable(double jerk_applicable)
+// a JerkApplicable or DecelerationApplicable the core can use: 0 or above, finite. 0 and anything not
+// above the parameter mean the parameter
+static int ApplicableUsable(double applicable)
 {
-    return (IsFinite(jerk_applicable) && (jerk_applicable >= 0.0));
+    return (IsFinite(applicable) && (applicable >= 0.0));
+}
+
+// whether parking may zero a velocity and an acceleration: the jerk alone would bring both to zero
+// within PARK_SCANS scans. a rest takes two jerk phases (one way, then back) and a scan draws one
+// constant jerk, so a rest under two scans is what the scan cannot draw: the park takes that, no more.
+// the shortest rest of (v, a) on jerk J: s = v + a|a|/(2J) the velocity it settles on, T = |a|/J when
+// s = 0, else (sgn(s) a + 2 sqrt(a^2/2 + J |s'|)) / J with |s'| = sgn(s) v - written squared, no root
+#define PARK_SCANS 2.0
+
+static int RestWithin(double vel, double acc, double jerk, double deltaTime)
+{
+    const double twice_settle = ((2.0 * jerk) * vel) + (acc * Abs(acc));       // 2J times the velocity it settles on
+    const double limit = ((PARK_SCANS * jerk) * deltaTime);          // J T at T = PARK_SCANS scans
+    if (twice_settle == 0.0)        // on the release curve: one phase, |a| / J
+    {
+        return (Abs(acc) <= limit);
+    }
+    const double sgn = (twice_settle > 0.0) ? 1.0 : -1.0;
+    const double room = limit - (sgn * acc);         // what is left of J T for the root
+    return (room >= 0.0) && (((2.0 * (acc * acc)) + ((4.0 * jerk) * (sgn * vel))) <= (room * room));
+}
+
+// whether parking may zero the motion at the goal: a rest within PARK_SCANS scans, a velocity so small
+// that its scan is lost in the rounding of the position (2^-52 of it) counted as none: the position
+// no longer moves, and a state that cannot move cannot be braked any further either
+static int ParkStep(const MotionState *state, double jerk, double deltaTime)
+{
+    const int lost = ((Abs(state->Velocity) * deltaTime) <= (Abs(state->Position) * (1.0 / 4503599627370496.0)));
+    return RestWithin(lost ? 0.0 : state->Velocity, state->Acceleration, jerk, deltaTime);
 }
 
 // one scan on input already checked: usable limits, a usable command, a finite state, deltaTime >= 0
@@ -868,13 +958,13 @@ static TrajectoryStep Scan(const MotionState *MOTION_RESTRICT state,
     unsigned int warnings = 0u;     // what this scan reports besides the fallback, which ScanStep sets
 
     const double max_acc = limits->MaxAcceleration;
-    const double max_dec = limits->MaxDeceleration;
+    const double dec_par = limits->MaxDeceleration;
 
     // no scan to solve, so the jerk is the parameter. the brake distance belongs to the state this
     // scan started with, so it is handed out even when the axis is not walked forward
     if (deltaTime <= 0.0)
     {
-        step.BrakeDistance = CalcBrakeDistance(state->Velocity, state->Acceleration, max_dec, limits->Jerk);
+        step.BrakeDistance = CalcBrakeDistance(state->Velocity, state->Acceleration, dec_par, limits->Jerk);
         return step;
     }
 
@@ -884,7 +974,6 @@ static TrajectoryStep Scan(const MotionState *MOTION_RESTRICT state,
     double vel_cmd = 0.0;           // the velocity command, clamped to MaxVelocity
     const int limits_on = (limits->PositiveLimit > limits->NegativeLimit);
     double target = command->Target;        // where a position command stops: inside the software limits
-    int jog_to_limit = 0;           // a jog running at a software limit: there its goal is a position
 
     if (command->Type == MOTION_COMMAND_POSITION)
     {
@@ -918,7 +1007,8 @@ static TrajectoryStep Scan(const MotionState *MOTION_RESTRICT state,
         // with software limits a jog is a move to the limit it runs at, the jog speed its velocity
         // bound. far from the limit that is the same jog; near it the stop is the position mode's,
         // turn included, and the command no longer stands in the way of braking for it. a jog of 0
-        // outside a limit drives back in. the at-velocity park below still applies
+        // outside a limit drives back to the limit it is past and parks on it. the at-velocity park
+        // below still applies
         if (limits_on)
         {
             const int beyond_pos = (state->Position > limits->PositiveLimit);
@@ -945,7 +1035,6 @@ static TrajectoryStep Scan(const MotionState *MOTION_RESTRICT state,
 
             if (has_goal)
             {
-                jog_to_limit = (vel_cmd != 0.0);        // a jog of 0 outside keeps its own way back in
                 diff_pos = Abs(goal - state->Position);
                 dir = (goal < state->Position) ? -1.0 : 1.0;
                 vel_bound = (vel_cmd != 0.0) ? Abs(vel_cmd) : limits->MaxVelocity;
@@ -953,22 +1042,31 @@ static TrajectoryStep Scan(const MotionState *MOTION_RESTRICT state,
         }
     }
 
-    const ScanFrame frame = MakeFrame(state, limits, deltaTime, dir, diff_pos, max_acc, max_dec);
+    ScanFrame frame = MakeFrame(state, limits, deltaTime, dir, diff_pos, max_acc, dec_par);
     const double jerk_cap = (IsFinite(state->JerkApplicable) && (state->JerkApplicable > limits->Jerk)) ? state->JerkApplicable : limits->Jerk;       // the jerk the last scan ran on
-    const double jerk = ApplicableJerk(&frame, limits->Jerk, jerk_cap, limits->MaxVelocity, limits->InPositionWindow, limits->InVelocityWindow);       // J_applicable: every brake, bound and park test below runs on it
+    const double dec_cap = (IsFinite(state->DecelerationApplicable) && (state->DecelerationApplicable > dec_par)) ? state->DecelerationApplicable : dec_par;       // the deceleration the last scan ran on
+    double max_dec = dec_par;       // the deceleration in force: the parameter, or the old one kept
+    const double jerk = ApplicableJerk(&frame, limits->Jerk, jerk_cap, dec_par, dec_cap, limits->MaxVelocity, limits->InPositionWindow, limits->InVelocityWindow, &max_dec);       // J_applicable: every brake, bound and park test below runs on it
+
+    if (max_dec != dec_par)     // the old deceleration kept: the acceleration bounds follow it
+    {
+        frame = MakeFrame(state, limits, deltaTime, dir, diff_pos, max_acc, max_dec);
+    }
+
     const BrakeConstants brake = MakeBrakeConstants(max_dec, jerk);        // every brake this scan plans runs on this pair
     const double brake_distance = BrakeOn(&brake, state->Velocity, state->Acceleration);
 
     step.State.JerkApplicable = jerk;
+    step.State.DecelerationApplicable = max_dec;
     step.BrakeDistance = brake_distance;        // of the state this scan was entered with
 
     // what the entry state already carries, judged on its hardest stop: J_applicable and max_dec
     {
         const double way = frame.brake_down ? dir : (-dir);       // the way the axis moves, world coordinates
 
-        if (jerk > limits->Jerk)
+        if ((jerk > limits->Jerk) || (max_dec > dec_par))
         {
-            warnings |= MOTION_WARNING_JERK_RAISED;
+            warnings |= MOTION_WARNING_NOT_APPLIED;
         }
         if (target != command->Target)      // only a position command moves its target
         {
@@ -996,38 +1094,48 @@ static TrajectoryStep Scan(const MotionState *MOTION_RESTRICT state,
     }
     step.Warnings = warnings;
 
-    if (command->Type == MOTION_COMMAND_POSITION)
+    // parked at the goal, whatever the goal is: the target, the limit a target past it is clamped to,
+    // the limit a jog runs at, the limit a stand command outside is past. close enough, slow enough to
+    // stop inside the window as well, and with a velocity and an acceleration the jerk alone would bring
+    // to zero within two scans (ParkStep) - or a velocity whose scan is lost in the rounding of the
+    // position, which no longer moves. the window only says close enough: a velocity it would allow (up
+    // to (w^2 J)^(1/3)) is braked, and an axis passing through its goal never parks. without a park a
+    // discrete scan only hunts round the goal, the jerk flipping sign every scan. a limit is a bound, not
+    // a target: inside the limits a stand command has no position goal, it stops where it can
+    if ((diff_pos >= 0.0) && (diff_pos < limits->InPositionWindow) && (brake_distance < limits->InPositionWindow)
+        && ParkStep(state, jerk, deltaTime))
     {
-        // in position: close enough, slow enough to stop inside the window as well, and with an
-        // acceleration small enough that parking it is not a jerk step
-        if ((diff_pos < limits->InPositionWindow) && (brake_distance < limits->InPositionWindow)
-            && (Abs(state->Acceleration) <= (jerk * deltaTime)))
+        if (Abs(state->Velocity) > limits->InVelocityWindow)        // zeroed more velocity than the caller calls standing: the window is under what two scans of jerk zero
         {
-            step.State.Velocity = 0.0;
-            step.State.Acceleration = 0.0;
-            step.InPosition = (target == command->Target);     // parked on a limit short of the target is not in position
-            return step;
+            step.Warnings |= MOTION_WARNING_PARK_STEP;
         }
-    }
-    else
-    {
-        // standing at the limit a jog runs at: the goal is a position, so it parks like a position
-        // command. without it every scan searches a goal ~0 away and the jerk flips sign every scan.
-        // neither in position (no target was given) nor at velocity (the jog is not running)
-        if (jog_to_limit && (diff_pos < limits->InPositionWindow) && (brake_distance < limits->InPositionWindow)
-            && (Abs(state->Acceleration) <= (jerk * deltaTime)))
-        {
-            step.State.Velocity = 0.0;
-            step.State.Acceleration = 0.0;
-            return step;
-        }
+        step.State.Velocity = 0.0;
+        step.State.Acceleration = 0.0;
 
+        if (command->Type == MOTION_COMMAND_POSITION)
+        {
+            step.InPosition = (target == command->Target);     // parked on a limit short of the target is not in position
+        }
+        else if (vel_cmd == 0.0)        // a stand command parked on the limit it was past: the velocity it was told is reached
+        {
+            step.InVelocity = 1;
+        }
+        else        // a jog standing at the limit it runs at: stopped there, its velocity not reached
+        {
+            step.Warnings |= MOTION_WARNING_AT_LIMIT;
+        }
+        return step;
+    }
+
+    if (command->Type == MOTION_COMMAND_VELOCITY)
+    {
         // at velocity: the same idea as the in position window, one axis up. without it the settling
         // velocity only ever converges towards the command and the acceleration never quite reaches
         // zero. it may only be taken while the software limits still allow another scan at that
-        // velocity - parking returns early, so anything skipped here is not checked at all
+        // velocity - parking returns early, so anything skipped here is not checked at all. the step
+        // it takes is a rest on the command within two scans of jerk, whatever the window
         int may_park = ((Abs(state->Velocity - vel_cmd) < limits->InVelocityWindow)
-                        && (Abs(state->Acceleration) <= (jerk * deltaTime)));
+                        && RestWithin(state->Velocity - vel_cmd, state->Acceleration, jerk, deltaTime));
 
         if (may_park && limits_on)
         {
@@ -1047,6 +1155,29 @@ static TrajectoryStep Scan(const MotionState *MOTION_RESTRICT state,
     }
 
     step = ScanStep(&frame, &brake, vel_bound, limits->Jerk, limits->InVelocityWindow, limits->InPositionWindow);
+
+    // inside the limits the search does not ask them: a goal clamped into them keeps the one ahead.
+    // the one behind an axis running away from its goal is clamped the same way: where the stop the
+    // scan ends with would pass it, that limit is the goal of this scan, braked to a stand on it
+    if (limits_on && (diff_pos >= 0.0) && (frame.breach_now <= 0.0))
+    {
+        const double vel_end = step.State.Velocity;
+        const double acc_end = step.State.Acceleration;
+        const double way_end = (vel_end != 0.0) ? ((vel_end > 0.0) ? 1.0 : -1.0) : ((acc_end > 0.0) ? 1.0 : ((acc_end < 0.0) ? -1.0 : 0.0));     // the way it moves at the end of the scan
+
+        if ((way_end * dir) < 0.0)      // running away from its goal
+        {
+            const double behind = (way_end > 0.0) ? limits->PositiveLimit : limits->NegativeLimit;
+            const double stop_end = step.State.Position + (way_end * BrakeOn(&brake, vel_end, acc_end));
+
+            if ((way_end > 0.0) ? (stop_end > behind) : (stop_end < behind))     // the stop would pass the limit behind
+            {
+                const ScanFrame clamped = MakeFrame(state, limits, deltaTime, way_end, Abs(behind - state->Position), max_acc, max_dec);
+                step = ScanStep(&clamped, &brake, 0.0, limits->Jerk, limits->InVelocityWindow, limits->InPositionWindow);
+            }
+        }
+    }
+    step.State.DecelerationApplicable = max_dec;
     step.BrakeDistance = brake_distance;
     step.Warnings |= warnings;
 
@@ -1064,7 +1195,7 @@ TrajectoryStep GenerateTrajectory(const MotionState *MOTION_RESTRICT state,
     const MotionErrorId limits_error = LimitsError(limits);
     MotionErrorId error = MOTION_ERROR_NONE;        // the first input that cannot be used
     MotionLimits run_limits = *limits;      // the set this scan runs on
-    MotionState run_state = *state;         // the state it runs from: JerkApplicable may be replaced
+    MotionState run_state = *state;         // the state it runs from: JerkApplicable / DecelerationApplicable may be replaced
     const MotionCommand *run_command = command;
     int frozen = 0;
 
@@ -1078,12 +1209,20 @@ TrajectoryStep GenerateTrajectory(const MotionState *MOTION_RESTRICT state,
         error = MOTION_ERROR_DELTA_TIME;        // no time to integrate over
         frozen = 1;
     }
-    else if (!JerkApplicableUsable(state->JerkApplicable))
+    else if (!ApplicableUsable(state->JerkApplicable) || !ApplicableUsable(state->DecelerationApplicable))
     {
-        // the previous one, like any other broken input: the jerk the last good scan was solved with
-        error = MOTION_ERROR_JERK_APPLICABLE;
+        // the previous one, like any other broken input: what the last good scan was solved with
+        error = ApplicableUsable(state->JerkApplicable) ? MOTION_ERROR_DECELERATION_APPLICABLE : MOTION_ERROR_JERK_APPLICABLE;
         run_command = &STOP_COMMAND;
-        run_state.JerkApplicable = JerkApplicableUsable(state->LastValidJerkApplicable) ? state->LastValidJerkApplicable : 0.0;
+
+        if (!ApplicableUsable(state->JerkApplicable))
+        {
+            run_state.JerkApplicable = ApplicableUsable(state->LastValidJerkApplicable) ? state->LastValidJerkApplicable : 0.0;
+        }
+        if (!ApplicableUsable(state->DecelerationApplicable))
+        {
+            run_state.DecelerationApplicable = ApplicableUsable(state->LastValidDecelerationApplicable) ? state->LastValidDecelerationApplicable : 0.0;
+        }
 
         if ((limits_error != MOTION_ERROR_NONE) && !StopLimits(state, limits, &run_limits))
         {
@@ -1133,6 +1272,7 @@ TrajectoryStep GenerateTrajectory(const MotionState *MOTION_RESTRICT state,
 
     step.State.LastValidLimits = (limits_error == MOTION_ERROR_NONE) ? *limits : state->LastValidLimits;
     step.State.LastValidJerkApplicable = frozen ? state->LastValidJerkApplicable : step.State.JerkApplicable;      // what this scan was solved with is the next one's previous value
+    step.State.LastValidDecelerationApplicable = frozen ? state->LastValidDecelerationApplicable : step.State.DecelerationApplicable;
     step.Error = (error != MOTION_ERROR_NONE);
     step.ErrorId = error;
 

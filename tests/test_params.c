@@ -51,7 +51,6 @@ int main(int argc, char **argv)
             TestNewMove(&mr);
             int settled = 0, nan = 0;
             double past = 0.0, allowed = 0.0;
-            int short_ramp = TestRampShort(&p, st.JerkApplicable, dt);
             const long cap = (long)((20.0 * t_move) / dt) + (long)(20.0 / dt);
 
             for (long n = 0; (n < cap) && !settled; n++)
@@ -75,7 +74,6 @@ int main(int argc, char **argv)
                         default: Redraw(&p); break;
                     }
                     TestWindowFor(&p, dt);
-                    short_ramp = short_ramp || TestRampShort(&p, st.JerkApplicable, dt);      // a kept JerkApplicable shortens the brake ramp
                     allowed = fmax(allowed, TestStopPast(&st, &p, cmd.Target, -1.0));       // past the target the hardest stop already goes (approached from below)
                 }
 
@@ -87,11 +85,11 @@ int main(int argc, char **argv)
 
             const int rules_ok = TestRulesJudge(&rules, &mr);
             const double free_over = past - allowed - TestPastTol(&p);      // overshoot no physics forced
-            const int over_bad = (free_over > 0.0) && !short_ramp;
+            const int over_bad = (free_over > TestCaseGranularity());      // past what the scan's granularity explains
             const int passed = rules_ok && !nan && !over_bad;
             if (nan) rules.nan_runs++;
             if ((allowed > p.InPositionWindow) && (past > p.InPositionWindow)) TestRateForced(&moves);
-            if ((free_over > 0.0) && short_ramp) moves.known++;
+            if ((free_over > 0.0) && !over_bad) moves.known++;
             TestRateRun(&moves, passed, over_bad ? free_over : 0.0);
             TestRateRun(&settle, settled, 0.0);
             TestRulesAdd(&total, &mr);

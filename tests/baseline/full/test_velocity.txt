@@ -1,10 +1,10 @@
-28561 28571 0 same sign, 1 ms: | mm/s or of the time
+28571 28571 0 same sign, 1 ms: | mm/s or of the time
 28571 28571 0 same sign, 1 ms: jerk | x param
 28571 28571 0 same sign, 1 ms: acceleration | x param
 28571 28571 0 same sign, 1 ms: velocity | x param
 28571 28571 0 same sign, 1 ms: kinematics | rel
 28571 28571 0 same sign, 1 ms: status | scans
-28541 28571 0.041811893578900139 same sign, 0.1 ms: | mm/s or of the time
+28561 28571 0.051339534197358261 same sign, 0.1 ms: | mm/s or of the time
 28571 28571 0 same sign, 0.1 ms: jerk | x param
 28571 28571 0 same sign, 0.1 ms: acceleration | x param
 28571 28571 0 same sign, 0.1 ms: velocity | x param

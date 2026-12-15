@@ -39,7 +39,6 @@ static void Stress(const char *name, int vel_mode, int trig_lo, int trig_hi, lon
         TestRules mr = { 0 };
         TestNewMove(&mr);
         double side0 = st.Position - cmd.Target, over = 0.0, allowed = 0.0;
-        int short_ramp = TestRampShort(&p, st.JerkApplicable, dt);
 
         for (long n = 0; ; n++)
         {
@@ -65,7 +64,6 @@ static void Stress(const char *name, int vel_mode, int trig_lo, int trig_hi, lon
                     }
                     TestWindowFor(&p, dt);
                     TestVelocityWindowFor(&p, dt);
-                    short_ramp = short_ramp || TestRampShort(&p, st.JerkApplicable, dt);      // a kept JerkApplicable shortens the brake ramp
                 }
                 if (kind >= 2)
                 {
@@ -101,13 +99,13 @@ static void Stress(const char *name, int vel_mode, int trig_lo, int trig_hi, lon
         const int swinging = !done && (sign_changes >= 4);
         const int rules_ok = TestRulesJudge(&rules, &mr);
         const double free_over = over - allowed - TestPastTol(&p);
-        const int over_bad = (free_over > 0.0) && !short_ramp;
+        const int over_bad = (free_over > TestCaseGranularity());      // past what the scan's granularity explains
         const int passed = rules_ok && !nan && !swinging && !over_bad;
         if (nan) rules.nan_runs++;
         if (done) settled_n++;
         else if (!swinging) travelling++;
         if ((allowed > p.InPositionWindow) && (over > p.InPositionWindow)) TestRateForced(&rate);
-        if ((free_over > 0.0) && short_ramp) rate.known++;
+        if ((free_over > 0.0) && !over_bad) rate.known++;
         TestRateRun(&rate, passed, over_bad ? free_over : 0.0);
         TestRulesAdd(&total, &mr);
         if (!passed)

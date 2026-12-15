@@ -140,7 +140,7 @@ static void SameSign(const char *name, double dt, long changes)
         MotionLimits pw = p;
         TestVelocityWindowFor(&pw, dt);
         double t_hi = (t_best * (1.0 + SLOW_TOL)) + (SLOW_SCANS * dt), t_lo = t_best - (SLOW_SCANS * dt);
-        if (fabs(v1 - v0) < pw.InVelocityWindow) t_lo = 0.0;      // inside the window the at-velocity park lands it on the first scan, by design
+        if (fabs(v1 - v0) <= (p.Jerk * dt * dt)) t_lo = 0.0;      // within one scan of jerk the at-velocity park lands it on the first scan, by design
         int known = 0;
         if ((r.t_land > 0.0) && ((r.t_land > t_hi) || (r.t_land < t_lo)))       // scan scaling: gone at a tenth of the scan is granularity
         {

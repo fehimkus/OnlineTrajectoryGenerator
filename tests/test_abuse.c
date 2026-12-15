@@ -222,7 +222,8 @@ static void Settle(Sim *s, Tally *tl)
     }
     else
     {
-        const int past = (overshoot > TestPastTol(&s->p));      // overshoot no physics forced
+        const int past = (overshoot > (TestPastTol(&s->p) + TestCaseGranularity()));      // overshoot no physics forced, past what the scan's granularity explains
+        if ((overshoot > TestPastTol(&s->p)) && !past) tl->over.known++;
         TestRateRun(&tl->over, !past, overshoot);
     }
 }

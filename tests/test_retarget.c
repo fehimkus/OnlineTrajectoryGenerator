@@ -30,7 +30,6 @@ static double Budget(const MotionState *st, const MotionLimits *p, double target
 static void Chain(const MotionLimits *p, double step_lo, double step_hi, Tally *tl, const char *name)
 {
     const double dt = 1e-3;
-    const int short_ramp = TestRampShort(p, 0.0, dt);
     const long changes = (long)TestLogUniform(10.0, 1001.0);
     MotionState st = { 0 };
     MotionCommand cmd = { MOTION_COMMAND_POSITION, 0.0 };
@@ -65,9 +64,9 @@ static void Chain(const MotionLimits *p, double step_lo, double step_hi, Tally *
         tl->changes++;
 
         const double free_over = over - allowed - TestPastTol(p);
-        const int over_bad = (free_over > 0.0) && !short_ramp;
+        const int over_bad = (free_over > TestCaseGranularity());      // past what the scan's granularity explains
         if ((allowed > p->InPositionWindow) && (over > p->InPositionWindow)) TestRateForced(&tl->over);
-        if ((free_over > 0.0) && short_ramp) tl->over.known++;
+        if ((free_over > 0.0) && !over_bad) tl->over.known++;
         TestRateRun(&tl->over, !over_bad && !nan, over_bad ? free_over : 0.0);
         if (over_bad)
         {

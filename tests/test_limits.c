@@ -9,15 +9,15 @@
 //             acceleration still on, told to go to the limit (jog or a target beyond)
 //   ahead     the limit moved ahead of a running axis: inside its hardest stop (forced past) or beyond
 // expected end: at the limit and standing (a target outside or a jog outwards: InPosition stays 0),
-// parked on a target inside, running inwards at the jog, or - a jog of 0 from outside - back inside
-// and standing. never InPosition while outside. standing is standing: parked, jerk and acceleration 0
-// (a jog at its limit used to hunt there, flipping the jerk every scan, inside both windows)
+// parked on a target inside, running inwards at the jog, or - a jog of 0 from outside - parked on the
+// limit it came back to (or inside, where it crossed it: a limit is a bound, not a target), InVelocity
+// set. never InPosition while outside. standing is standing: parked, jerk and acceleration 0 (a jog at
+// its limit used to hunt there, flipping the jerk every scan, inside both windows; a jog of 0 did the
+// same until it got the park)
 // every case runs on both sides, the positive limit and its mirror on the negative one
 #include "test_util.h"
 
-enum { END_AT_LIMIT, END_AT_TARGET, END_MOVING_IN, END_STANDING_IN };
-
-#define GRANULAR_BAND 1000.0        // a breach up to this many jerk*dt^3 is granularity, see Finish
+enum { END_AT_LIMIT, END_AT_TARGET, END_MOVING_IN, END_STANDING };
 
 typedef struct
 {
@@ -160,21 +160,20 @@ static void Finish(Run *r, Tally *tl, int expect, const char *what)
     }
     if (expect == END_AT_TARGET) ok = ok && r->last.InPosition && (fabs(r->st.Position - r->cmd.Target) <= win);
     if (expect == END_MOVING_IN) ok = ok && r->last.InVelocity && (r->st.Velocity == r->cmd.Target);
-    if (expect == END_STANDING_IN) ok = ok && r->last.InVelocity && (r->st.Velocity == 0.0);
+    if (expect == END_STANDING) ok = ok && r->last.InVelocity && (r->st.Velocity == 0.0);
 
-    // an end that stands - at a limit, or back inside on a jog of 0 - stands still: parked, the jerk
+    // an end that stands - at a limit, or on a jog of 0 - stands still: parked, the jerk
     // and the acceleration exactly 0. an arrival late in the watched second may turn the jerk a few times
-    if ((expect == END_AT_LIMIT) || (expect == END_STANDING_IN))
+    if ((expect == END_AT_LIMIT) || (expect == END_STANDING))
     {
         const int still = (flips <= 4) && (r->last.Jerk == 0.0) && (r->st.Acceleration == 0.0);
         TestRateRun(&tl->still, still, (double)flips);
     }
 
     if (r->nan) { tl->rules.nan_runs++; ok = 0; }
-    // a breach within GRANULAR_BAND * jerk * dt^3 is scan granularity: measured, every one of them is
-    // gone at a 0.1 ms scan (12 .. 109 of that unit at 1 ms); the real ones start at ~2500
-    const double band = GRANULAR_BAND * r->p.Jerk * r->dt * r->dt * r->dt;
-    const int past_bad = (r->past > fmax(tol, band));
+    // a breach within the granularity band of the case is the scan's (TestGranularity, the one band of every test)
+    const double band = TestCaseGranularity();
+    const int past_bad = (r->past > (tol + band));
     if ((r->past > tol) && !past_bad) tl->past.known++;
     TestRateRun(&tl->past, !past_bad, r->past);
     TestRateRun(&tl->parked, !r->parked_outside, 0.0);
@@ -274,7 +273,7 @@ int main(int argc, char **argv)
                     case 2: SetPosition(&r, 0.0); break;
                     case 3: SetPosition(&r, -gap - (TestLogUniform(1e-2, 1.0) * p.MaxVelocity)); expect = END_AT_TARGET; break;
                     case 4: SetJog(&r, 0.5 * p.MaxVelocity); break;
-                    case 5: SetJog(&r, 0.0); expect = END_STANDING_IN; break;        // back inside and standing; where inside is not asked
+                    case 5: SetJog(&r, 0.0); expect = END_STANDING; break;        // on the limit it came back to, or inside where it crossed it, and standing
                     default: SetJog(&r, -0.5 * p.MaxVelocity); expect = END_MOVING_IN; break;
                 }
                 Finish(&r, &tl, expect, CMD[c]);
@@ -334,7 +333,7 @@ int main(int argc, char **argv)
                 case 0: SetJog(&r, 0.9 * jog); break;
                 case 1: SetJog(&r, 0.5 * jog); break;
                 case 2: SetJog(&r, p.MaxVelocity); break;
-                case 3: SetJog(&r, 0.0); expect = END_STANDING_IN; break;
+                case 3: SetJog(&r, 0.0); expect = END_STANDING; break;
                 case 4: SetJog(&r, -0.5 * jog); expect = END_MOVING_IN; break;
                 case 5: SetPosition(&r, p.MaxVelocity); break;
                 default: SetPosition(&r, U(&r) - (TestLogUniform(0.1, 1.0) * room)); expect = END_AT_TARGET; break;

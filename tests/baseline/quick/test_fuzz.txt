@@ -13,16 +13,16 @@
 300 300 0 fuzz outside, one period per case | 
 300 300 0 fuzz outside, one period per case: jerk | x param
 300 300 0 fuzz outside, one period per case: acceleration | x param
-299 300 0.95441487352338727 fuzz outside, one period per case: velocity | x param
+300 300 0 fuzz outside, one period per case: velocity | x param
 300 300 0 fuzz outside, one period per case: kinematics | rel
 300 300 0 fuzz outside, one period per case: status | scans
-723 723 0 fuzz inside, single scans: jerk | x param
-723 723 0 fuzz inside, single scans: acceleration | x param
-723 723 0 fuzz inside, single scans: velocity | x param
-723 723 0 fuzz inside, single scans: kinematics | rel
-723 723 0 fuzz inside, single scans: status | scans
-1277 1277 0 fuzz outside, single scans: jerk | x param
-1277 1277 0 fuzz outside, single scans: acceleration | x param
-1276 1277 5.1655958384925613 fuzz outside, single scans: velocity | x param
-1277 1277 0 fuzz outside, single scans: kinematics | rel
-1277 1277 0 fuzz outside, single scans: status | scans
+653 653 0 fuzz inside, single scans: jerk | x param
+653 653 0 fuzz inside, single scans: acceleration | x param
+653 653 0 fuzz inside, single scans: velocity | x param
+653 653 0 fuzz inside, single scans: kinematics | rel
+653 653 0 fuzz inside, single scans: status | scans
+1347 1347 0 fuzz outside, single scans: jerk | x param
+1347 1347 0 fuzz outside, single scans: acceleration | x param
+1347 1347 0 fuzz outside, single scans: velocity | x param
+1347 1347 0 fuzz outside, single scans: kinematics | rel
+1347 1347 0 fuzz outside, single scans: status | scans

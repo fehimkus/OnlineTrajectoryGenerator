@@ -4,15 +4,13 @@
 //   every output finite (a field that came in finite does not leave NaN)
 //   the speed never grows: |v| stays within the larger of |v0| and the settling velocity it came in with
 //   the axis never travels further than the brake distance it came in with; past it by no more than
-//   GRANULAR_BAND * jerk * dt^3 is granularity (a discrete brake, measured to fall with the scan), info
+//   the granularity band of that stop (TestGranularity: J dt^2 T / 4, a discrete brake) is the scan's, info
 // the bad value is handed in on every scan, from several entry states (standing, cruising,
 // speeding up, braking, both directions) and the axes: two fixed (symmetric, and accelerate hard /
 // brake soft), then random ones until the test has run its cases (each axis its own stream of the
 // run seed, the same axis in every section). targets, limits and waits scale
 // with the axis's MaxVelocity, so the two fixed axes run exactly what they always did
 #include "test_util.h"
-
-#define GRANULAR_BAND 1000.0        // the same band as test_limits: a stop past its brake distance by up to this many jerk*dt^3
 
 enum { BAD_COMMAND, BAD_PERIOD, BAD_LIMIT };
 
@@ -186,7 +184,7 @@ int main(int argc, char **argv)
                 const MotionState s0 = entries[e];
                 const double v_allowed = fmax(fabs(s0.Velocity), TestSettlingVelocity(s0, p.Jerk));
                 const double travel_allowed = BrakeDistance(s0.Velocity, s0.Acceleration, p.MaxDeceleration, p.Jerk);
-                const double band = isfinite(bc->dt) ? (GRANULAR_BAND * p.Jerk * bc->dt * bc->dt * bc->dt) : 0.0;
+                const double band = (isfinite(bc->dt) && (bc->dt > 0.0)) ? TestGranularity(p.Jerk, bc->dt, TestStopTime(s0.Velocity, s0.Acceleration, p.MaxDeceleration, p.Jerk)) : 0.0;
                 const MotionCommand cmd = { bc->type, bc->target };
                 MotionState st = s0;
                 int bad = 0;
@@ -328,7 +326,6 @@ int main(int argc, char **argv)
             const long n_hold = BrakeScans(&p, dt);
             MotionLimits hold = p;
             hold.MaxVelocity = 0.0;     // the rules judge a hold on InVelocityWindow: a settling velocity above the core's own resolution and growing fails
-            const double band = GRANULAR_BAND * p.Jerk * dt * dt * dt;
             for (int sg = -1; sg <= 1; sg += 2)
             for (int e = 0; e < 3; e++)
             for (int c = 0; c < 2; c++)
@@ -341,6 +338,7 @@ int main(int argc, char **argv)
                 const MotionCommand cmd = c ? (MotionCommand){ MOTION_COMMAND_VELOCITY, sg * p.MaxVelocity }
                                             : (MotionCommand){ MOTION_COMMAND_POSITION, 10.0 + (sg * 1e4) };
                 const double brake = BrakeDistance(s0.Velocity, s0.Acceleration, p.MaxDeceleration, p.Jerk);
+                const double band = TestGranularity(p.Jerk, dt, TestStopTime(s0.Velocity, s0.Acceleration, p.MaxDeceleration, p.Jerk));
                 TestRules r = { 0 };
                 TestNewMove(&r);
                 MotionState st = s0;
@@ -419,7 +417,7 @@ int main(int argc, char **argv)
 
             const MotionState s0 = st;
             const double brake = BrakeDistance(s0.Velocity, s0.Acceleration, p.MaxDeceleration, p.Jerk);
-            const double band = GRANULAR_BAND * p.Jerk * dt * dt * dt;
+            const double band = TestGranularity(p.Jerk, dt, TestStopTime(s0.Velocity, s0.Acceleration, p.MaxDeceleration, p.Jerk));
             TestRules r = { 0 };
             TestNewMove(&r);
             int reported = 1, kept = 1;
@@ -496,19 +494,29 @@ int main(int argc, char **argv)
             { "limit ahead", { 95.0, 100.0, 0.0, 0.0, { 0 } }, &lim, { MOTION_COMMAND_VELOCITY, 100.0 }, MOTION_WARNING_LIMIT_AHEAD },
             { "forced overshoot", { 0.0, 100.0, 0.0, 0.0, { 0 } }, &p, { MOTION_COMMAND_POSITION, 5.0 }, MOTION_WARNING_FORCED_OVERSHOOT },
             { "fallback", { 0.0, 100.0, 0.0, 0.0, { 0 } }, &p, { MOTION_COMMAND_POSITION, 5.0 }, MOTION_WARNING_FALLBACK },
-            { "jerk raised", { 0.0, 90.0, 900.0, 1e5, { 0 } }, &p, { MOTION_COMMAND_POSITION, 1000.0 }, MOTION_WARNING_JERK_RAISED },
+            { "jerk raised", { 0.0, 90.0, 900.0, 1e5, { 0 } }, &p, { MOTION_COMMAND_POSITION, 1000.0 }, MOTION_WARNING_NOT_APPLIED },
             { "frozen", { NAN, 0.0, 0.0, 0.0, { 0 } }, &p, { MOTION_COMMAND_POSITION, 10.0 }, MOTION_WARNING_FROZEN },
+            { "park step", { 0.0, 0.005, 0.0, 0.0, { 0 } }, &p, { MOTION_COMMAND_POSITION, 0.0 }, MOTION_WARNING_PARK_STEP },     // 0.005 mm/s at a = 0: a rest within two scans (up to J dt^2 = 0.01 there), over the window (0.001)
+            { "at limit", { 100.0, 0.0, 0.0, 0.0, { 0 } }, &lim, { MOTION_COMMAND_VELOCITY, 50.0 }, MOTION_WARNING_AT_LIMIT },
         };
         for (int k = 0; k < (int)(sizeof(CASES_ST) / sizeof(CASES_ST[0])); k++)
         {
             const TrajectoryStep step = GenerateTrajectory(&CASES_ST[k].s, CASES_ST[k].l, &CASES_ST[k].c, 1e-3);
             TEST_EXPECT((step.Warnings & CASES_ST[k].bit) != 0u, "warning %-32s Warnings 0x%02x", CASES_ST[k].name, step.Warnings);
         }
+        {
+            // a command of 0 a hair outside a limit, standing: parked on the limit, told to stand and standing
+            const MotionState s = { 100.00005, 0.0, 0.0, 0.0, { 0 } };
+            const MotionCommand c = { MOTION_COMMAND_VELOCITY, 0.0 };
+            const TrajectoryStep step = GenerateTrajectory(&s, &lim, &c, 1e-3);
+            TEST_EXPECT(step.InVelocity && !step.InPosition && (step.State.Velocity == 0.0) && (step.State.Position == s.Position) && !(step.Warnings & MOTION_WARNING_AT_LIMIT),
+                        "%-40s InVelocity %d InPosition %d, Warnings 0x%02x", "a command of 0 parked on its limit", step.InVelocity, step.InPosition, step.Warnings);
+        }
 
         TestRate rate = { 0 };
         TestRuleRates rules = { 0 };
         TestRules total = { 0 };
-        int granular = 0, rescaled = 0;
+        int granular = 0, rescaled = 0, park_said = 0;
         const double TARGETS[4] = { 0.5, 3.0, 40.0, 700.0 };
         for (long ax = 0; ax < n_ax; ax++)
         for (int t = 0; t < 4; t++)
@@ -525,6 +533,13 @@ int main(int argc, char **argv)
             PlainMove(&r, q, cmd.Target, 1e-3, &seen, &errors, &past);
             TestRulesJudge(&rules, &r);
             TestRulesAdd(&total, &r);
+            // a velocity window under what a park may zero (up to two scans of jerk, 2 J dt^2: the two fixed
+            // axes, default windows): a park zeroes more than that window and says so. what it reports is the window, not the move
+            if ((q.InVelocityWindow < (2.0 * q.Jerk * 1e-3 * 1e-3)) && ((seen & MOTION_WARNING_PARK_STEP) != 0u))
+            {
+                park_said++;
+                seen &= ~MOTION_WARNING_PARK_STEP;
+            }
             const double ramp_scans = TestRampScans(&q, 0.0, 1e-3);
             const int overshoot_said = (past > 0.0) && (ramp_scans < 20.0)
                                        && ((seen & ~(MOTION_WARNING_FALLBACK | MOTION_WARNING_FORCED_OVERSHOOT)) == 0u);
@@ -553,6 +568,7 @@ int main(int argc, char **argv)
         TestRuleRatesReport("plain moves:", "moves", &rules, &total);
         TEST_INFO("%-40s short ramp, passed the target and reported it in %d moves", "plain moves report nothing", granular);
         TEST_INFO("%-40s FALLBACK / FORCED_OVERSHOOT at 1 ms, gone at 0.1 ms (granularity) in %d moves", "plain moves report nothing", rescaled);
+        TEST_INFO("%-40s PARK_STEP on a velocity window under two scans of jerk in %d moves", "plain moves report nothing", park_said);
     }
 
     return TestDone();

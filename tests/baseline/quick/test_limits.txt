@@ -9,7 +9,7 @@
 322 322 0 behind: status | scans
 224 224 0 jog: past a limit | mm
 224 224 0 jog: in position | 
-223 224 0 jog: end | 
+224 224 0 jog: end | 
 160 160 0 jog: still | flips
 224 224 0 jog: jerk | x param
 224 224 0 jog: acceleration | x param

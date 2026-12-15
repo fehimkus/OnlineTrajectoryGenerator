@@ -4,7 +4,8 @@
 //   jitter   every scan its own period, mild (0.5 .. 1.5 ms) and harsh (0.1 .. 3 ms)
 //   steps    the period jumps mid-move, 1 ms -> 4 ms -> 0.25 ms -> 1 ms
 // per move: the jerk, acceleration and velocity rules on every scan (against that scan's period),
-// nothing NaN, settled, and never past the target by more than the position window allows
+// nothing NaN, settled, and never past the target by more than the position window and the
+// granularity band (TestGranularity, scan by scan on that scan's period) allow
 #include "test_util.h"
 
 enum { DT_FIXED, DT_JITTER_MILD, DT_JITTER_HARSH, DT_STEPS };
@@ -70,8 +71,10 @@ static void Jitter(const char *name, int mode, double dt_max, long moves)
         const int rules_ok = TestRulesJudge(&rules, &r.rules);
         if (r.nan) rules.nan_runs++;
         const double over = r.past - TestPastTol(&pw);
-        const int passed = rules_ok && !r.nan && r.settled && (over <= 0.0);
-        TestRateRun(&rate, passed, (over > 0.0) ? over : 0.0);
+        const double band = TestCaseGranularity();     // on each scan's own period: a longer scan is a coarser one
+        const int passed = rules_ok && !r.nan && r.settled && (over <= band);
+        if ((over > 0.0) && (over <= band)) rate.known++;
+        TestRateRun(&rate, passed, (over > band) ? over : 0.0);
         TestRulesAdd(&total, &r.rules);
         if (!passed)
         {

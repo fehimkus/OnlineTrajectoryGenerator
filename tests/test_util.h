@@ -75,6 +75,7 @@ static int test_case_started = 0;
 static unsigned int test_case_noted = 0u;       // the rules whose first break is noted
 static int test_case_dt_notes = 0;
 static int test_case_ja_notes = 0;
+static int test_case_da_notes = 0;
 static MotionState test_case_last;      // what the last scan handed out
 static MotionLimits test_case_lim;      // what it was handed
 static MotionCommand test_case_cmd;
@@ -91,15 +92,16 @@ static long test_case_out_scan = 0;
 // the position watch (TestWatchBefore / TestWatchAfter): what physics allows, per case
 static int test_w_target_on = 0;        // a position command is being watched
 static double test_w_target = 0.0, test_w_side = 0.0, test_w_allowed = 0.0;
-static int test_w_short = 0;            // its moves ran a jerk ramp under 20 scans: outside the envelope
+static double test_w_gran = 0.0, test_w_scans = 0.0;           // since the target was set: the granularity band, the stop in scans (rounding)
 static int test_w_limits_on = 0;
 static double test_w_neg = 0.0, test_w_pos = 0.0, test_w_allowed_breach = 0.0;
-static int test_w_short_lim = 0;
+static double test_w_gran_lim = 0.0, test_w_scans_lim = 0.0;   // the same since the limits were set
+static double test_case_gran = 0.0;     // the band over the whole case, for a test's own check of how far past it went
 static int test_w_parked = 0;           // the last scan parked in position: until something changes it may not move
 static MotionState test_w_park;
 static int test_w_watched = 0;          // this case had a position to hold
 static unsigned int test_emerg_kinds = 0u;      // this case went out of position: 1 past its target, 2 past a limit, 4 moved while parked
-static unsigned int test_outside_kinds = 0u;    // the same outside the envelope (jerk ramp under 20 scans): counted, no emergency
+static unsigned int test_outside_kinds = 0u;    // the same within the granularity band (TestGranularity): counted, no emergency
 static double test_emerg_worst = 0.0;
 static int test_case_accounted = 0;     // its emergency counted already
 
@@ -122,6 +124,7 @@ static void TestJournalReset(void)
     test_case_noted = 0u;
     test_case_dt_notes = 0;
     test_case_ja_notes = 0;
+    test_case_da_notes = 0;
     test_case_side = 0.0;
     test_case_past = 0;
     test_case_out = 0;
@@ -129,6 +132,7 @@ static void TestJournalReset(void)
     test_w_limits_on = 0;
     test_w_parked = 0;
     test_w_watched = 0;
+    test_case_gran = 0.0;
     test_emerg_kinds = 0u;
     test_outside_kinds = 0u;
     test_emerg_worst = 0.0;
@@ -364,17 +368,19 @@ static double TestReferenceBrake(double v, double a, double max_dec, double jerk
 // furthest the hardest stop from this state gets towards the target, from where it is now: the
 // stop ends ahead, or - running away and braking too hard - it turns round with the acceleration
 // a_turn = sqrt(a^2 - 2*jerk*|v|) still on and comes back as far as BrakeDistance(0, a_turn). on
-// the hardest jerk the core may use: the parameter, or the JerkApplicable the state carries in
+// the hardest jerk and deceleration the core may use: the parameter, or the JerkApplicable /
+// DecelerationApplicable the state carries in (a lowered one is not taken over while it would not stop)
 static double TestStopReach(const MotionState *st, const MotionLimits *p, double target)
 {
     const double jerk = (isfinite(st->JerkApplicable) && (st->JerkApplicable > p->Jerk)) ? st->JerkApplicable : p->Jerk;
+    const double dec = (isfinite(st->DecelerationApplicable) && (st->DecelerationApplicable > p->MaxDeceleration)) ? st->DecelerationApplicable : p->MaxDeceleration;
     const double sgn = (target >= st->Position) ? 1.0 : -1.0;
     const double v = sgn * st->Velocity, a = sgn * st->Acceleration;
-    const double brake = BrakeDistance(st->Velocity, st->Acceleration, p->MaxDeceleration, jerk);
+    const double brake = BrakeDistance(st->Velocity, st->Acceleration, dec, jerk);
 
     if ((v > 0.0) || ((v == 0.0) && (a >= 0.0))) return brake;      // moving, or about to move, towards it
     const double a_turn_sq = (a * a) - (2.0 * jerk * (-v));
-    if ((a > 0.0) && (a_turn_sq > 0.0)) return (-brake) + BrakeDistance(0.0, sqrt(a_turn_sq), p->MaxDeceleration, jerk);
+    if ((a > 0.0) && (a_turn_sq > 0.0)) return (-brake) + BrakeDistance(0.0, sqrt(a_turn_sq), dec, jerk);
     return -brake;
 }
 
@@ -398,6 +404,57 @@ static double TestStopPast(const MotionState *st, const MotionLimits *p, double 
 static double TestPastTol(const MotionLimits *p)
 {
     return fmax(p->InPositionWindow, TEST_PAST_TOL);
+}
+
+// how long the hardest stop from this state runs, on (dec, jerk), to v = 0: speeding up, null the
+// acceleration first; braking, raise it to the deceleration (or its triangular peak), hold, release.
+// braked too hard to release before v = 0, the release itself. a time scale, the turn after it not counted
+static double TestStopTime(double v, double a, double dec, double jerk)
+{
+    const double way = (v > 0.0) ? 1.0 : (v < 0.0) ? -1.0 : (a > 0.0) ? 1.0 : (a < 0.0) ? -1.0 : 0.0;
+    if (way == 0.0) return 0.0;
+    double vel = way * v, t = 0.0;
+    const double acc = way * a;
+    if (acc > 0.0)
+    {
+        t = acc / jerk;
+        vel += (acc * acc) / (2.0 * jerk);
+    }
+    const double b = fmin(fmax(-acc, 0.0), dec);        // the deceleration it starts the brake with
+    if (vel <= ((b * b) / (2.0 * jerk))) return t + (b / jerk);
+    const double peak = sqrt((jerk * vel) + (0.5 * b * b));
+    if (peak <= dec) return t + ((peak - b) / jerk) + (peak / jerk);
+    return t + ((dec - b) / jerk) + (dec / jerk) + ((vel - (((dec * dec) - (b * b)) / (2.0 * jerk)) - ((dec * dec) / (2.0 * jerk))) / dec);
+}
+
+// how far past where physics forced it a stop may end only because the scan draws one constant jerk
+// (user: one granularity tolerance, from the scan period). a jerk switch inside a scan, drawn as one
+// constant jerk, ends that scan with up to J dt^2 / 8 more velocity than the switch would; braked off,
+// that costs up to the stop time T times it. a stop has two such switches (onto the deceleration,
+// onto the release): J dt^2 T / 4, falling with the square of the scan. measured: the 460 EMERGENCY
+// cases of a full run and every quick case past its target or a limit, inside the 20-scan envelope
+// and outside it, at most 0.12 J dt^2 T (the largest stop time and jerk of the case, scan by scan)
+#define TEST_GRANULARITY 0.25
+
+static double TestGranularity(double jerk, double dt, double stop_time)
+{
+    return TEST_GRANULARITY * jerk * dt * dt * stop_time;
+}
+
+// what a park may zero (CLAUDE.md, the park): the jerk alone brings the velocity and the acceleration to
+// rest within two scans. the shortest rest of (v, a): s = v + a|a|/(2J), T = |a|/J where s = 0, else
+// T = (sgn(s) a + 2 sqrt(a^2/2 + J sgn(s) v)) / J - squared here, so a state put on the bound is judged
+// to the bit as the core judges it
+#define TEST_PARK_SCANS 2.0
+
+static int TestRestWithin(double v, double a, double jerk, double dt)
+{
+    const double twice_settle = ((2.0 * jerk) * v) + (a * fabs(a));
+    const double limit = ((TEST_PARK_SCANS * jerk) * dt);
+    if (twice_settle == 0.0) return (fabs(a) <= limit);
+    const double sgn = (twice_settle > 0.0) ? 1.0 : -1.0;
+    const double room = limit - (sgn * a);
+    return (room >= 0.0) && (((2.0 * (a * a)) + ((4.0 * jerk) * (sgn * v))) <= (room * room));
 }
 
 // where the velocity settles once the acceleration is nulled at full jerk. a full-jerk brake keeps it
@@ -433,7 +490,9 @@ static int TestRampShort(const MotionLimits *p, double jerk_app, double dt)
 static void TestFmtState(char *b, size_t n, const MotionState *s)
 {
     const int at = snprintf(b, n, "x %.10g v %.8g a %.8g", s->Position, s->Velocity, s->Acceleration);
-    if ((s->JerkApplicable != 0.0) && (at > 0) && ((size_t)at < n)) snprintf(b + at, n - (size_t)at, " JerkApplicable %.6g", s->JerkApplicable);
+    int len = at;
+    if ((s->JerkApplicable != 0.0) && (len > 0) && ((size_t)len < n)) len += snprintf(b + len, n - (size_t)len, " JerkApplicable %.6g", s->JerkApplicable);
+    if ((s->DecelerationApplicable != 0.0) && (len > 0) && ((size_t)len < n)) snprintf(b + len, n - (size_t)len, " DecelerationApplicable %.6g", s->DecelerationApplicable);
 }
 
 static void TestFmtLimits(char *b, size_t n, const MotionLimits *p)
@@ -491,7 +550,8 @@ static unsigned int TestJournalScan(const MotionState *st, const MotionLimits *p
         int at = 0;
         what[0] = '\0';
         if ((memcmp(&st->Position, &test_case_last.Position, sizeof(double)) != 0) || (memcmp(&st->Velocity, &test_case_last.Velocity, sizeof(double)) != 0)
-            || (memcmp(&st->Acceleration, &test_case_last.Acceleration, sizeof(double)) != 0) || (memcmp(&st->JerkApplicable, &test_case_last.JerkApplicable, sizeof(double)) != 0))
+            || (memcmp(&st->Acceleration, &test_case_last.Acceleration, sizeof(double)) != 0) || (memcmp(&st->JerkApplicable, &test_case_last.JerkApplicable, sizeof(double)) != 0)
+            || (memcmp(&st->DecelerationApplicable, &test_case_last.DecelerationApplicable, sizeof(double)) != 0))
         {
             changed |= TEST_CHANGED_STATE;
             at += snprintf(what + at, sizeof what - (size_t)at, "a new state put in (not the one the last scan handed out); ");
@@ -539,6 +599,14 @@ static void TestJournalWhere(const MotionState *s0, const MotionState *s1, const
         TestNote("scan %ld, t %.6g s: JerkApplicable %.8g -> %.8g (the parameter %.8g) at x %.10g v %.8g a %.8g%s", test_case_scan, test_case_time,
                  s0->JerkApplicable, s1->JerkApplicable, p->Jerk, s1->Position, s1->Velocity, s1->Acceleration,
                  (test_case_ja_notes == 8) ? " (it changes on, not noted further)" : "");
+    }
+    if ((test_case_da_notes < 8) && (s1->DecelerationApplicable != s0->DecelerationApplicable) && (s0->DecelerationApplicable > 0.0)
+        && (fabs(s1->DecelerationApplicable - s0->DecelerationApplicable) > (1e-3 * s0->DecelerationApplicable)))
+    {
+        test_case_da_notes++;
+        TestNote("scan %ld, t %.6g s: DecelerationApplicable %.8g -> %.8g (the parameter %.8g) at x %.10g v %.8g a %.8g%s", test_case_scan, test_case_time,
+                 s0->DecelerationApplicable, s1->DecelerationApplicable, p->MaxDeceleration, s1->Position, s1->Velocity, s1->Acceleration,
+                 (test_case_da_notes == 8) ? " (it changes on, not noted further)" : "");
     }
     if ((cmd->Type == MOTION_COMMAND_POSITION) && isfinite(cmd->Target) && isfinite(s1->Position))
     {
@@ -647,6 +715,7 @@ typedef struct
     MotionLimits lim;           // the set the scan runs on
     MotionCommand cmd;          // the command it runs
     double jerk_in;             // the JerkApplicable it runs from
+    double dec_in;              // the DecelerationApplicable it runs from
 } TestScanInput;
 
 static int TestStopLimits(const MotionState *s, const MotionLimits *p, MotionLimits *out)
@@ -681,6 +750,7 @@ static TestScanInput TestExpectInput(const MotionState *s, const MotionLimits *p
     in.lim = *p;
     in.cmd = *c;
     in.jerk_in = s->JerkApplicable;
+    in.dec_in = s->DecelerationApplicable;
 
     if (!(isfinite(s->Position) && isfinite(s->Velocity) && isfinite(s->Acceleration)))
     {
@@ -692,11 +762,14 @@ static TestScanInput TestExpectInput(const MotionState *s, const MotionLimits *p
         in.error = MOTION_ERROR_DELTA_TIME;
         in.frozen = 1;
     }
-    else if (!(isfinite(s->JerkApplicable) && (s->JerkApplicable >= 0.0)))
+    else if (!(isfinite(s->JerkApplicable) && (s->JerkApplicable >= 0.0)) || !(isfinite(s->DecelerationApplicable) && (s->DecelerationApplicable >= 0.0)))
     {
-        in.error = MOTION_ERROR_JERK_APPLICABLE;
+        const int jerk_ok = isfinite(s->JerkApplicable) && (s->JerkApplicable >= 0.0);
+        const int dec_ok = isfinite(s->DecelerationApplicable) && (s->DecelerationApplicable >= 0.0);
+        in.error = jerk_ok ? MOTION_ERROR_DECELERATION_APPLICABLE : MOTION_ERROR_JERK_APPLICABLE;
         in.cmd = stop;
-        in.jerk_in = (isfinite(s->LastValidJerkApplicable) && (s->LastValidJerkApplicable >= 0.0)) ? s->LastValidJerkApplicable : 0.0;
+        if (!jerk_ok) in.jerk_in = (isfinite(s->LastValidJerkApplicable) && (s->LastValidJerkApplicable >= 0.0)) ? s->LastValidJerkApplicable : 0.0;
+        if (!dec_ok) in.dec_in = (isfinite(s->LastValidDecelerationApplicable) && (s->LastValidDecelerationApplicable >= 0.0)) ? s->LastValidDecelerationApplicable : 0.0;
         if ((lerr != MOTION_ERROR_NONE) && !TestStopLimits(s, p, &in.lim)) in.frozen = 1;
     }
     else if (lerr != MOTION_ERROR_NONE)
@@ -751,7 +824,7 @@ typedef struct
     long vel_grow_short;        // the same with a jerk ramp under one scan: known granularity, counted, not judged
     long kin_bad;               // the state does not follow the jerk handed out
     long status_bad;            // an output not as the contract says (flags, error, brake distance, last valid set)
-    long parks;                 // scans that parked (in position, at velocity, at a jog's limit)
+    long parks;                 // scans that parked (at the goal: a target, the limit a jog runs at or a command of 0 came back to; at velocity)
     long jerk_raised;           // scans solved on a JerkApplicable above the jerk parameter
     long raised_beyond;         // ... above every jerk parameter this move was ever given
     double jerk_move_max;       // largest jerk parameter in force since TestNewMove
@@ -825,6 +898,8 @@ static int TestCheckContract(TestRules *r, const TestScanInput *in, const Motion
         snprintf(bad, sizeof bad, "LastValidLimits not %s", in->limits_valid ? "the set handed in" : "carried on");
     else if (memcmp(&s1->LastValidJerkApplicable, in->frozen ? &s0->LastValidJerkApplicable : &s1->JerkApplicable, sizeof(double)) != 0)
         snprintf(bad, sizeof bad, "LastValidJerkApplicable %.6g", s1->LastValidJerkApplicable);
+    else if (memcmp(&s1->LastValidDecelerationApplicable, in->frozen ? &s0->LastValidDecelerationApplicable : &s1->DecelerationApplicable, sizeof(double)) != 0)
+        snprintf(bad, sizeof bad, "LastValidDecelerationApplicable %.6g", s1->LastValidDecelerationApplicable);
     if (bad[0] != '\0')
     {
         TestStatusBad(r, bad, s0, step);
@@ -835,6 +910,7 @@ static int TestCheckContract(TestRules *r, const TestScanInput *in, const Motion
     {
         if ((memcmp(&s1->Position, &s0->Position, sizeof(double)) != 0) || (memcmp(&s1->Velocity, &s0->Velocity, sizeof(double)) != 0)
             || (memcmp(&s1->Acceleration, &s0->Acceleration, sizeof(double)) != 0) || (memcmp(&s1->JerkApplicable, &s0->JerkApplicable, sizeof(double)) != 0)
+            || (memcmp(&s1->DecelerationApplicable, &s0->DecelerationApplicable, sizeof(double)) != 0)
             || (step->Jerk != 0.0) || (step->BrakeDistance != 0.0) || step->InPosition || step->InVelocity || (step->Warnings != MOTION_WARNING_FROZEN))
             TestStatusBad(r, "frozen, but not the state handed in / not reported FROZEN", s0, step);
         return 1;
@@ -846,6 +922,7 @@ static int TestCheckContract(TestRules *r, const TestScanInput *in, const Motion
     if (dt == 0.0)      // nothing moves, the brake distance is still handed out, on the parameter
     {
         if ((s1->Position != x0) || (s1->Velocity != v0) || (s1->Acceleration != a0) || (memcmp(&s1->JerkApplicable, &in->jerk_in, sizeof(double)) != 0)
+            || (memcmp(&s1->DecelerationApplicable, &in->dec_in, sizeof(double)) != 0)
             || (step->Jerk != 0.0) || step->InPosition || step->InVelocity || (step->Warnings != 0u)
             || (step->BrakeDistance != BrakeDistance(v0, a0, L->MaxDeceleration, L->Jerk)))
             TestStatusBad(r, "a scan of 0 s moved, flagged, or handed out another brake distance", s0, step);
@@ -867,15 +944,24 @@ static int TestCheckContract(TestRules *r, const TestScanInput *in, const Motion
         TestNoteFirst(2u, "JERK broken: JerkApplicable %.9g above %.9g, the larger of the parameter and the jerk it came in with", J, cap);
         TestExample("jerk: JerkApplicable %.9g above %.9g, the jerk it came in with", J, cap);
     }
-    const double brake = BrakeDistance(v0, a0, L->MaxDeceleration, J);
+    // the deceleration: the parameter, raised at most to the one the last scan ran on - never one the axis did not have
+    const double D = s1->DecelerationApplicable;
+    const double dcap = (isfinite(in->dec_in) && (in->dec_in > L->MaxDeceleration)) ? in->dec_in : L->MaxDeceleration;
+    if (!((D >= L->MaxDeceleration) && (D <= dcap)))
+    {
+        TestStatusBad(r, "DecelerationApplicable below the parameter or above the one it came in with", s0, step);
+        return 1;
+    }
+    const double brake = BrakeDistance(v0, a0, D, J);
     const int limits_on = (L->PositiveLimit > L->NegativeLimit);
     const double win = L->InPositionWindow, vwin = L->InVelocityWindow;
-    const int acc_small = (fabs(a0) <= (J * dt));
+    const int lost = ((fabs(v0) * dt) <= (fabs(x0) * (1.0 / 4503599627370496.0)));        // a velocity whose scan is lost in the position's rounding counts as none
+    const int rest_small = TestRestWithin(lost ? 0.0 : v0, a0, J, dt);      // what a park may zero: a rest within two scans of jerk
     unsigned int warn = 0u;
     int park = 0, inpos = 0, invel = 0;
     double x_park = x0, v_park = 0.0;
 
-    if (J > L->Jerk) warn |= MOTION_WARNING_JERK_RAISED;
+    if ((J > L->Jerk) || (D > L->MaxDeceleration)) warn |= MOTION_WARNING_NOT_APPLIED;
     if (limits_on)
     {
         const double breach = TestMax(0.0, TestMax(L->NegativeLimit - x0, x0 - L->PositiveLimit));
@@ -893,24 +979,29 @@ static int TestCheckContract(TestRules *r, const TestScanInput *in, const Motion
         const int towards = ((v0 * dir) > 0.0) || (((v0 * dir) == 0.0) && ((a0 * dir) > 0.0));
         if (target != in->cmd.Target) warn |= MOTION_WARNING_TARGET_CLAMPED;
         else if (towards && (brake > (diff + win))) warn |= MOTION_WARNING_FORCED_OVERSHOOT;
-        park = (diff < win) && (brake < win) && acc_small;
+        park = (diff < win) && (brake < win) && rest_small;
         inpos = park && (target == in->cmd.Target);
+        if (park && (fabs(v0) > vwin)) warn |= MOTION_WARNING_PARK_STEP;        // zeroed more than the velocity window
     }
     else
     {
         const double vcmd = TestMax(-L->MaxVelocity, TestMin(L->MaxVelocity, in->cmd.Target));
+        const int outside_pos = (x0 > L->PositiveLimit), outside_neg = (x0 < L->NegativeLimit);
         if (vcmd != in->cmd.Target) warn |= MOTION_WARNING_VELOCITY_CLAMPED;
-        if (limits_on && (vcmd != 0.0))     // a jog standing at the limit it runs at
+        if (limits_on && ((vcmd != 0.0) || outside_pos || outside_neg))      // standing at the limit a jog runs at, or a command of 0 came back to
         {
-            const double goal = (vcmd > 0.0) ? L->PositiveLimit : L->NegativeLimit;
-            park = (fabs(goal - x0) < win) && (brake < win) && acc_small;
+            const double goal = (vcmd > 0.0) ? L->PositiveLimit : (vcmd < 0.0) ? L->NegativeLimit : outside_pos ? L->PositiveLimit : L->NegativeLimit;
+            park = (fabs(goal - x0) < win) && (brake < win) && rest_small;
+            if (park && (fabs(v0) > vwin)) warn |= MOTION_WARNING_PARK_STEP;
+            if (park && (vcmd == 0.0)) invel = 1;           // told to stand, and standing
+            if (park && (vcmd != 0.0)) warn |= MOTION_WARNING_AT_LIMIT;     // a jog stopped by its limit
         }
-        if (!park && (fabs(v0 - vcmd) < vwin) && acc_small)      // at velocity, while the limits allow another scan of it
+        if (!park && (fabs(v0 - vcmd) < vwin) && TestRestWithin(v0 - vcmd, a0, J, dt))      // at velocity, while the limits allow another scan of it
         {
             int may = 1;
             if (limits_on)
             {
-                const double brake_cmd = BrakeDistance(vcmd, 0.0, L->MaxDeceleration, J);
+                const double brake_cmd = BrakeDistance(vcmd, 0.0, D, J);
                 const double stop = x0 + (vcmd * dt) + ((vcmd < 0.0) ? -brake_cmd : brake_cmd);
                 may = (stop >= L->NegativeLimit) && (stop <= L->PositiveLimit);
             }
@@ -1026,17 +1117,18 @@ static void TestCheckScan(TestRules *r, const MotionLimits *handed, const Motion
 
     const double a0 = fabs(s0.Acceleration);
     const double a1 = fabs(s1.Acceleration);
+    const double dec = fmax(p->MaxDeceleration, s1.DecelerationApplicable);      // a lowered deceleration not taken over yet: the old one is in force
     double lim;
     if ((s0.Velocity * s1.Velocity) < 0.0)
     {
         // a zero crossing: the deceleration that was legal a scan ago carries on past zero and speeds
         // the axis up the other way - max_acc may be passed there (decided), the larger of the two not
         r->zero_crossings++;
-        lim = fmax(p->MaxAcceleration, p->MaxDeceleration);
+        lim = fmax(p->MaxAcceleration, dec);
     }
     else
     {
-        lim = (((s1.Acceleration * s0.Velocity) > 0.0) || (s0.Velocity == 0.0)) ? p->MaxAcceleration : p->MaxDeceleration;
+        lim = (((s1.Acceleration * s0.Velocity) > 0.0) || (s0.Velocity == 0.0)) ? p->MaxAcceleration : dec;
     }
 
     if (a1 > (lim * (1.0 + 1e-9)))
@@ -1060,18 +1152,18 @@ static void TestCheckScan(TestRules *r, const MotionLimits *handed, const Motion
 // command may take the axis past its target, and nothing may take it past a software limit, further
 // than the hardest stop at the last change already carried it (plus the window), and an axis parked
 // in position may not move while nothing changes. a breach is an EMERGENCY: never a known defect,
-// never softened by the baseline; the test exits with bit 4 set. a move that ran a jerk ramp under 20
-// scans is outside the envelope the core is meant for (CLAUDE.md, Open) - its breaches are counted
-// apart, and so is a limit breach within the granularity band (1000 * J * dt^3, as test_limits)
+// never softened by the baseline; the test exits with bit 4 set. a breach within the granularity band
+// (TestGranularity, the largest of the case since the target or the limits were set) is the scan's,
+// counted apart; on top, a double rounds the position once a scan: eps |x| per scan of the stop
 // ---------------------------------------------------------------------------------------------
-#define TEST_LIMIT_BAND 1000.0
 
 // before the scan: what the hardest stop allows, again whenever the target, the parameters or the state changed
 static void TestWatchBefore(const MotionState *st, const MotionLimits *p, const MotionCommand *cmd, double dt, unsigned int changed)
 {
     const int usable = (TestLimitsError(p) == MOTION_ERROR_NONE) && (p->MaxVelocity > 0.0) && isfinite(dt) && (dt > 0.0)
                        && isfinite(st->Position) && isfinite(st->Velocity) && isfinite(st->Acceleration)
-                       && isfinite(st->JerkApplicable) && (st->JerkApplicable >= 0.0);
+                       && isfinite(st->JerkApplicable) && (st->JerkApplicable >= 0.0)
+                       && isfinite(st->DecelerationApplicable) && (st->DecelerationApplicable >= 0.0);
     if (!usable)        // a stop on broken input, a feed hold: no position is being held
     {
         test_w_target_on = 0;
@@ -1079,7 +1171,10 @@ static void TestWatchBefore(const MotionState *st, const MotionLimits *p, const 
         return;
     }
     const int limits_on = (p->PositiveLimit > p->NegativeLimit);
-    const int short_now = TestRampShort(p, st->JerkApplicable, dt);      // on the jerk the core runs on: a kept JerkApplicable shortens the ramp
+    const double jerk_now = fmax(p->Jerk, st->JerkApplicable), dec_now = fmax(p->MaxDeceleration, st->DecelerationApplicable);      // the hardest the core may use
+    const double stop_time = TestStopTime(st->Velocity, st->Acceleration, dec_now, jerk_now);
+    const double gran_now = TestGranularity(jerk_now, dt, stop_time), scans_now = stop_time / dt;
+    test_case_gran = fmax(test_case_gran, gran_now);
     const unsigned int moved = TEST_CHANGED_START | TEST_CHANGED_STATE | TEST_CHANGED_LIMITS | TEST_CHANGED_COMMAND;
 
     if ((cmd->Type == MOTION_COMMAND_POSITION) && isfinite(cmd->Target))
@@ -1092,11 +1187,13 @@ static void TestWatchBefore(const MotionState *st, const MotionLimits *p, const 
             test_w_target = target;
             test_w_side = (st->Position > target) ? 1.0 : -1.0;
             test_w_allowed = 0.0;
-            test_w_short = 0;
+            test_w_gran = 0.0;
+            test_w_scans = 0.0;
             ch |= TEST_CHANGED_START;
         }
         if ((ch & moved) != 0u) test_w_allowed = fmax(test_w_allowed, TestStopPast(st, p, target, test_w_side));
-        test_w_short |= short_now;
+        test_w_gran = fmax(test_w_gran, gran_now);
+        test_w_scans = fmax(test_w_scans, scans_now);
         test_w_watched = 1;
     }
     else
@@ -1113,7 +1210,8 @@ static void TestWatchBefore(const MotionState *st, const MotionLimits *p, const 
             test_w_neg = p->NegativeLimit;
             test_w_pos = p->PositiveLimit;
             test_w_allowed_breach = 0.0;
-            test_w_short_lim = 0;
+            test_w_gran_lim = 0.0;
+            test_w_scans_lim = 0.0;
             ch |= TEST_CHANGED_START;
         }
         if ((ch & moved) != 0u)
@@ -1123,7 +1221,8 @@ static void TestWatchBefore(const MotionState *st, const MotionLimits *p, const 
             test_w_allowed_breach = fmax(test_w_allowed_breach, fmax(fmax(up - p->PositiveLimit, p->NegativeLimit - down),
                                                                      fmax(st->Position - p->PositiveLimit, p->NegativeLimit - st->Position)));
         }
-        test_w_short_lim |= short_now;
+        test_w_gran_lim = fmax(test_w_gran_lim, gran_now);
+        test_w_scans_lim = fmax(test_w_scans_lim, scans_now);
         test_w_watched = 1;
     }
     else
@@ -1141,7 +1240,7 @@ static void TestWatchFlag(unsigned int kind, int outside, double excess, const c
     va_end(ap);
     if (outside)
     {
-        if ((test_outside_kinds & kind) == 0u) TestNote("scan %ld, t %.6g s: out of position OUTSIDE THE ENVELOPE (a jerk ramp under 20 scans, or within the limit granularity band), counted, no emergency: %s", test_case_scan, test_case_time, what);
+        if ((test_outside_kinds & kind) == 0u) TestNote("scan %ld, t %.6g s: out of position WITHIN THE GRANULARITY BAND (one constant jerk a scan: J dt^2 T / 4), counted, no emergency: %s", test_case_scan, test_case_time, what);
         test_outside_kinds |= kind;
         return;
     }
@@ -1150,30 +1249,36 @@ static void TestWatchFlag(unsigned int kind, int outside, double excess, const c
     test_emerg_worst = fmax(test_emerg_worst, excess);
 }
 
+// the granularity band of the case so far (TestGranularity at the largest jerk and stop time it ran,
+// scan by scan): how far past a target or a limit a test's own check lets a stop end as the scan's
+static double TestCaseGranularity(void)
+{
+    return test_case_gran;
+}
+
 // after the scan: past the target, past a limit, moved while parked
-static void TestWatchAfter(const TrajectoryStep *step, const MotionLimits *p, const MotionCommand *cmd, double dt, unsigned int changed)
+static void TestWatchAfter(const TrajectoryStep *step, const MotionLimits *p, const MotionCommand *cmd, unsigned int changed)
 {
     const MotionState *s1 = &step->State;
     const double win = TestPastTol(p);
     if (test_w_target_on && isfinite(s1->Position))
     {
         const double past = -test_w_side * (s1->Position - test_w_target);
-        const double round = 16.0 * DBL_EPSILON * fmax(fabs(test_w_target), fabs(s1->Position));     // what a double carries there: 1e12 mm is ~1e-4 mm
+        const double round = (16.0 + test_w_scans) * DBL_EPSILON * fmax(fabs(test_w_target), fabs(s1->Position));     // what a double carries there (1e12 mm is ~1e-4 mm), and once a scan of the stop
         const double excess = past - fmax(test_w_allowed, 0.0) - win - round;
         if (excess > 0.0)
-            TestWatchFlag(1u, test_w_short, excess, "went %.6g mm past its target %.10g, the hardest stop at the last change allowed %.6g mm and the tolerance %.3g mm (v %.8g a %.8g)",
-                          past, test_w_target, fmax(test_w_allowed, 0.0), win, s1->Velocity, s1->Acceleration);
+            TestWatchFlag(1u, excess <= test_w_gran, excess - test_w_gran, "went %.6g mm past its target %.10g, the hardest stop at the last change allowed %.6g mm, the tolerance %.3g mm and the granularity band %.3g mm (v %.8g a %.8g)",
+                          past, test_w_target, fmax(test_w_allowed, 0.0), win, test_w_gran, s1->Velocity, s1->Acceleration);
     }
     if (test_w_limits_on && isfinite(s1->Position))
     {
         const int up = (s1->Position > test_w_pos);
         const double breach = fmax(0.0, fmax(s1->Position - test_w_pos, test_w_neg - s1->Position));
-        const double round = 16.0 * DBL_EPSILON * fabs(s1->Position);
+        const double round = (16.0 + test_w_scans_lim) * DBL_EPSILON * fabs(s1->Position);
         const double excess = breach - fmax(test_w_allowed_breach, 0.0) - win - round;
-        const double band = TEST_LIMIT_BAND * p->Jerk * dt * dt * dt;
         if (excess > 0.0)
-            TestWatchFlag(2u, test_w_short_lim || (excess <= band), excess, "went %.6g mm past the %s limit %.10g, the hardest stop at the last change allowed %.6g mm and the tolerance %.3g mm (v %.8g a %.8g)",
-                          breach, up ? "positive" : "negative", up ? test_w_pos : test_w_neg, fmax(test_w_allowed_breach, 0.0), win, s1->Velocity, s1->Acceleration);
+            TestWatchFlag(2u, excess <= test_w_gran_lim, excess - test_w_gran_lim, "went %.6g mm past the %s limit %.10g, the hardest stop at the last change allowed %.6g mm, the tolerance %.3g mm and the granularity band %.3g mm (v %.8g a %.8g)",
+                          breach, up ? "positive" : "negative", up ? test_w_pos : test_w_neg, fmax(test_w_allowed_breach, 0.0), win, test_w_gran_lim, s1->Velocity, s1->Acceleration);
     }
     if (test_w_parked && ((changed & (TEST_CHANGED_STATE | TEST_CHANGED_LIMITS | TEST_CHANGED_COMMAND)) == 0u)
         && ((s1->Position != test_w_park.Position) || (s1->Velocity != 0.0) || (s1->Acceleration != 0.0)))
@@ -1192,7 +1297,7 @@ static TrajectoryStep TestStep(TestRules *r, MotionState *st, const MotionLimits
     const TrajectoryStep step = GenerateTrajectory(&s0, p, cmd, dt);
     TestCheckScan(r, p, cmd, s0, &step, dt);
     TestJournalWhere(&s0, &step.State, p, cmd);
-    TestWatchAfter(&step, p, cmd, dt, changed);
+    TestWatchAfter(&step, p, cmd, changed);
     *st = step.State;
     test_case_last = step.State;
     test_case_scan++;
@@ -1619,7 +1724,7 @@ static void TestWatchReport(void)
             }
         }
         if (test_part_outside > 0)
-            printf("  info  %-40s %ld cases out of position outside the envelope (a jerk ramp under 20 scans, or a limit breach within the granularity band)\n", name, test_part_outside);
+            printf("  info  %-40s %ld cases out of position within the granularity band (one constant jerk a scan: J dt^2 T / 4)\n", name, test_part_outside);
     }
     test_part_watched = test_part_emerg = test_part_outside = 0;
     test_part_kinds = 0u;

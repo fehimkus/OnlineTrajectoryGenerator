@@ -12,14 +12,14 @@
 182 182 0 far from zero, +-1e+06 mm: velocity | x param
 182 182 0 far from zero, +-1e+06 mm: kinematics | rel
 182 182 0 far from zero, +-1e+06 mm: status | scans
-182 182 0 far from zero, +-1e+09 mm | mm
+180 182 0 far from zero, +-1e+09 mm | mm
 164 182 0.0010471409139327648 far from zero, +-1e+09 mm, drift | mm off the move
 182 182 0 far from zero, +-1e+09 mm: jerk | x param
 182 182 0 far from zero, +-1e+09 mm: acceleration | x param
 182 182 0 far from zero, +-1e+09 mm: velocity | x param
 182 182 0 far from zero, +-1e+09 mm: kinematics | rel
 182 182 0 far from zero, +-1e+09 mm: status | scans
-13 91 1.049613962309536 1e12 mm (rounding past the window) | mm off the move
+10 91 1.049613962309536 1e12 mm (rounding past the window) | mm off the move
 182 182 0 units x1e-6, x1e-3 | of its length
 182 182 0 units x1e-6, x1e-3: jerk | x param
 182 182 0 units x1e-6, x1e-3: acceleration | x param

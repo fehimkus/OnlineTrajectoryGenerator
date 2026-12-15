@@ -256,7 +256,7 @@ static void RunMove(Score *sc, int param, int kind, int variant)
                 const double speed = jog ? fmin(p.MaxVelocity, fabs(cmd.Target)) : p.MaxVelocity;
                 const double away = velmode ? 0.0 : fmax(0.0, -TestStopReach(&st, &p, goal));
                 budget = n + (long)(((velmode ? 0.0 : ((fabs(goal - st.Position) + (2.0 * away)) / speed))
-                                     + (20.0 * p.MaxVelocity / fmin(p.MaxAcceleration, p.MaxDeceleration))
+                                     + (20.0 * fmax(fabs(st.Velocity), p.MaxVelocity) / fmin(p.MaxAcceleration, p.MaxDeceleration))      // from the speed it has, not only the one it may have
                                      + (20.0 * fmax(p.MaxAcceleration, p.MaxDeceleration) / p.Jerk) + 30.0) / dt);
             }
             if (n > budget)
@@ -276,17 +276,20 @@ static void RunMove(Score *sc, int param, int kind, int variant)
     const int vel_bad = velmode && (v_free > 0.0);
     const double over_free = over - allowed_over - tol;            // overshoot no physics forced
     const double breach_free = breach - fmax(0.0, allowed_breach) - tol;
-    const int over_bad = !jog && (over_free > 0.0) && (goal == cmd.Target);         // past a limit is judged as a breach, not an overshoot
-    const int breach_bad = limits_on && (breach_free > 0.0);
+    const double gran = TestCaseGranularity();     // what the scan's granularity explains (test_util.h)
+    const int over_past = !jog && (over_free > 0.0) && (goal == cmd.Target);        // past a limit is judged as a breach, not an overshoot
+    const int breach_past = limits_on && (breach_free > 0.0);
+    const int over_bad = over_past && (over_free > gran);
+    const int breach_bad = breach_past && (breach_free > gran);
     const int rules_ok = TestRulesJudge(&sc->rules, &mr);
     const double excess = fmax(fmax(over_bad ? over_free : 0.0, breach_bad ? breach_free : 0.0), vel_bad ? v_free : 0.0);
-    const int stop_bad = (over_bad || breach_bad || vel_bad) && !short_ramp;
+    const int stop_bad = over_bad || breach_bad || (vel_bad && !short_ramp);      // the velocity rule's granularity is still the ramp under 20 scans
     const int passed = rules_ok && !nan && !stop_bad && !inpos_outside && settled;
 
     if (nan) sc->rules.nan_runs++;
     if (((allowed_over > tol) && (over > tol)) || ((allowed_breach > tol) && (breach > tol))
         || (velmode && (v_seen_forced > p.InVelocityWindow) && (v_seen > p.InVelocityWindow))) TestRateForced(&sc->moves);      // went past, and the physics had left no choice
-    if ((over_bad || breach_bad || vel_bad) && short_ramp) sc->moves.known++;
+    if (!stop_bad && (over_past || breach_past || vel_bad)) sc->moves.known++;
     TestRateRun(&sc->moves, passed, stop_bad ? excess : 0.0);
     TestRulesAdd(&sc->total, &mr);
     sc->changes += changes;

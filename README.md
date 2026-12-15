@@ -55,7 +55,14 @@ A feed override is simply a scaled `MaxVelocity` passed in; at 0 % (`MaxVelocity
 brakes jerk-limited and stands. Input the core cannot use is never taken: it brakes to a stop on the
 last valid parameters and reports which input in `Error` / `ErrorId`, PLCopen style; `Warnings`
 flags a fallback, a forced overshoot, a software-limit breach, a clamped target or velocity and a
-raised jerk.
+lowered `Jerk` or `MaxDeceleration` not yet taken over: those two are the only parameters that
+lengthen a stop, and the core keeps just enough of the old value while the stop on the new one would
+end past the target or a software limit. Every motion ends in a park - on the target, on the
+commanded velocity, or on the software limit a velocity command runs at or came back to - and
+`Warnings` says when a jog stands at its limit (`AT_LIMIT`) and when a park zeroed a velocity above
+`InVelocityWindow` (`PARK_STEP`: the window is tighter than what a park zeroes). A park takes what
+the jerk alone would bring to rest within two scans - a rest takes two jerk phases and a scan draws
+one constant jerk, so that is the part of a stop the scan cannot draw - and no more.
 
 ## What has been verified
 
@@ -78,8 +85,8 @@ parameters are randomised **independently** of each other. `quick_test` runs the
 | **Direction symmetry** | 20 000 mirrored pairs from any state, both command kinds, software limits mirrored | `\|forward + backward\|` = **0**, bit-identical |
 | **Purity** | 10 000 runs interleaved with calls for other axes, broken input included | the same run bit for bit, inputs never written |
 | **Fuzz** | 100 000 runs and 150 000 single scans, parameters over nine decades, wild start states, inside the 20-scan jerk-ramp envelope | every run comes to rest; the velocity rule missed 3 times (see below) |
-| **Real-time cost** | 200k scans, -O2 | about **0.1 µs** per scan, 0.01 % of a 1 ms cycle |
-| **Determinism** | scan path audited | no allocation, no recursion, no unbounded loop — fixed cost every cycle |
+| **Real-time cost** | 1e6 scans, -O2 | about **0.06–0.12 µs** per scan on average, 0.01 % of a 1 ms cycle |
+| **Determinism** | scan path audited | no allocation, no recursion, no unbounded loop — a bounded cost every cycle |
 
 `docs/paper/motion_core.pdf` explains the whole motion logic with diagrams, and how each number above
 was measured.
@@ -96,19 +103,26 @@ the excess.
 
 Stated plainly, because a motion core that oversells itself is worse than one that does not exist.
 
-- **Software position limits.** An axis that turns round has to be able to stop on the way back.
-  The target test knows this; the limit test does not yet. In a dedicated experiment with 2000 axes
-  running away from a limit, about 620 swing around it instead of resting on it. This is open.
+- **Software position limits.** `full_test` runs ~200 000 axes against limits (moved behind and
+  ahead of a running axis, jogs into a limit, axes running away and turning): none passes a limit
+  further than the hardest stop at the change carried it, beyond the scan granularity, and every one
+  ends standing still. A stand command (velocity 0) from outside a limit drives back to it and parks
+  on it; the jerk search asks no limit test at all, the limits are kept by clamping the goal.
 - **Short jerk ramps.** When `MaxAcceleration / Jerk` is only a few scans long, moves overshoot.
   It is scan granularity: from a ramp of 20 scans on, nothing overshoots. Rule of thumb for the
   caller: `Jerk <= min(MaxAcceleration, MaxDeceleration) / (20 * deltaTime)`, `InPositionWindow`
-  above `Jerk * deltaTime^3` and `InVelocityWindow` above `Jerk * deltaTime^2`.
+  above `Jerk * deltaTime^3` and `InVelocityWindow` above `Jerk * deltaTime^2` - the default
+  `InVelocityWindow` (1e-3 mm/s) is below that for any `Jerk` above 1000 at 1 ms, and the parks then
+  report `PARK_STEP` (a known warning: the window is the motion layer's to widen).
 - **What 200 000 random cases per test still find.** After motion parameters are changed mid-move
-  the axis can go past its target further than the hardest stop at the change forces (rare, up to
-  metres when the jerk is lowered hard); the settling velocity can grow above `MaxVelocity` when a
-  feed hold arrives while braking onto a software limit, or under a storm of parameter changes; an
-  axis whose `MaxAcceleration` is hundreds of times its `MaxDeceleration`, with a deceleration ramp
-  shorter than one scan, can swing round its target for ever. Every case is in
+  the axis can go past its target a little further than the hardest stop at the change forces
+  (rare, micrometres: worst 7 µm in `test_params`, 27 µm under storms of triggers in `test_stress`);
+  the settling velocity can grow above `MaxVelocity` when a feed hold arrives while braking onto a
+  software limit (up to ~1 % of those moves), or under a storm of parameter changes; an axis whose
+  `MaxAcceleration` is hundreds of times its `MaxDeceleration`, with a deceleration ramp shorter
+  than one scan, can swing round its target for ever. Since a park takes no more than a two-scan
+  rest, an axis with a jerk ramp of a few scans closes its last window-sized error with a small
+  jerk-limited move, a few scans late. Every case is in
   `build/test-failures/full/` with how it started and what changed on the way; the list is kept in
   `CLAUDE.md` ("Open").
 - **Hardware.** Everything above is simulation. No drive, no real scan jitter, no drive that fails
@@ -142,7 +156,11 @@ that one case alone (`build/tests/<test> --full --seed=<seed> --case=P:S:I`).
 On every scan of every test a position watch checks the one thing that must never happen: a
 position move going past its target, or any move past a software limit, further than the hardest
 stop at the last change forced it, or a parked axis moving while nothing changed. That is an
-**EMERGENCY**, reported as `EMERG` whatever the baseline says. Exit code: 0 passed, 1 failed on known
+**EMERGENCY**, reported as `EMERG` whatever the baseline says. What a discrete scan cannot help is
+counted apart, not hidden: one granularity band for every test, from the scan period -
+`Jerk * deltaTime^2 * T / 4`, `T` the stop's duration (a jerk switch inside a scan, drawn as one
+constant jerk, costs up to `Jerk * deltaTime^2 / 8` of velocity, braked off over the stop, twice a
+stop) - which every past-the-target case of a full run measured stays inside. Exit code: 0 passed, 1 failed on known
 defects only, 2 a regression or a new failure, plus 4 when there was an emergency.
 
 The core itself is `src/TrajectoryGenerator.h` and `src/TrajectoryGenerator.c` — the motion — plus

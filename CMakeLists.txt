@@ -29,8 +29,25 @@ if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(motioncore PRIVATE -fno-math-errno -ffp-contract=off)
 endif()
 
+# link time optimisation of the core: the compiler sees both files at once. without a double fpu the
+# division and the square root are calls into TrajectoryMath.c, and the split cost every scan there a
+# few %; lto gives that back and more (cortex-m4: mean -4..-8 %, max -2..-6 %), bits the same. a
+# controller built with -flto as a whole gains more: the core is inlined into its caller (x86, the
+# bench under lto too: mean -8..-21 %). the tests here are not built with it. gcc only: its driver
+# always loads the lto plugin, so the tests link the core without lto themselves; clang's objects
+# need an lto aware link of every program that uses them (lld or the gold plugin) and broke the tests
+option(OTG_LTO "link time optimisation of the core, with gcc" ON)
+
 # line and branch coverage of the core over the tests: tests/coverage.sh builds with it
 option(OTG_COVERAGE "instrument the core for gcov" OFF)
+
+if(OTG_LTO AND NOT OTG_COVERAGE AND (CMAKE_C_COMPILER_ID STREQUAL "GNU"))
+    include(CheckIPOSupported)
+    check_ipo_supported(RESULT otg_lto_supported LANGUAGES C)
+    if(otg_lto_supported)
+        set_property(TARGET motioncore PROPERTY INTERPROCEDURAL_OPTIMIZATION TRUE)
+    endif()
+endif()
 if(OTG_COVERAGE)
     target_compile_options(motioncore PRIVATE --coverage -O0)
     target_link_options(motioncore PUBLIC --coverage)

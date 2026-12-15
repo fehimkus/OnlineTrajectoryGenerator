@@ -6,10 +6,10 @@
 166 166 0 plain: kinematics | rel
 166 166 0 plain: status | scans
 83 83 0 limits, MaxVelocity up | mm past target or limit
-81 83 0 limits, MaxVelocity down | mm past target or limit
+83 83 0 limits, MaxVelocity down | mm past target or limit
 166 166 0 limits: jerk | x param
 166 166 0 limits: acceleration | x param
-164 166 2.695469991485282 limits: velocity | x param
+166 166 0 limits: velocity | x param
 166 166 0 limits: kinematics | rel
 166 166 0 limits: status | scans
 83 83 0 limits+commands, MaxVelocity up | mm past target or limit
@@ -27,10 +27,10 @@
 166 166 0 jog: kinematics | rel
 166 166 0 jog: status | scans
 83 83 0 moving limits, MaxVelocity up | mm past target or limit
-81 83 0 moving limits, MaxVelocity down | mm past target or limit
+83 83 0 moving limits, MaxVelocity down | mm past target or limit
 166 166 0 moving limits: jerk | x param
 166 166 0 moving limits: acceleration | x param
-164 166 26.727912209353804 moving limits: velocity | x param
+166 166 0 moving limits: velocity | x param
 166 166 0 moving limits: kinematics | rel
 166 166 0 moving limits: status | scans
 83 83 0 velocity, MaxVelocity up | mm/s past the command

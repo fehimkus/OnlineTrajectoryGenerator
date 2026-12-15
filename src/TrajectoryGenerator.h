@@ -25,12 +25,15 @@ typedef struct
     double InVelocityWindow;            // mm/s, the same idea for the velocity mode
 } MotionLimits;
 
-// what the axis is doing right now. JerkApplicable is the jerk bound the last scan was solved with:
-// fed back with the rest of the state, it is how a jerk lowered mid-move is taken over gradually.
-// 0 (or anything not above the Jerk parameter) means the parameter; NaN, infinite or negative is
-// broken. LastValidLimits is the last set of limits that was valid as a whole, LastValidJerkApplicable
-// the last JerkApplicable: a scan handed a broken one brakes to a stop on the previous one.
-// all three are written by the core and handed back by the caller with the rest (st = step.State)
+// what the axis is doing right now. JerkApplicable and DecelerationApplicable are the jerk and the
+// deceleration the last scan was solved with: fed back with the rest of the state, they are how a
+// lowered Jerk or MaxDeceleration is kept off while it would carry the stop past the target or a
+// software limit - just enough of the old one until the new one fits. 0 (or anything not above the
+// parameter) means the parameter; NaN, infinite or negative is broken. LastValidLimits is the last
+// set of limits that was valid as a whole, LastValidJerkApplicable / LastValidDecelerationApplicable
+// the last two values: a scan handed a broken one brakes to a stop on the previous one.
+// all of them are written by the core and handed back by the caller with the rest (st = step.State).
+// the two deceleration fields come last, so an initializer written for the fields before them still means the same
 typedef struct
 {
     double Position;                    // mm
@@ -39,6 +42,8 @@ typedef struct
     double JerkApplicable;              // mm/s^3, written by the core, handed back by the caller
     MotionLimits LastValidLimits;       // written by the core, handed back by the caller. zeroed: none yet
     double LastValidJerkApplicable;     // mm/s^3, written by the core, handed back by the caller. 0: the parameter
+    double DecelerationApplicable;      // mm/s^2, written by the core, handed back by the caller
+    double LastValidDecelerationApplicable;     // mm/s^2, written by the core, handed back by the caller. 0: the parameter
 } MotionState;
 
 // what the axis is being told to do. the unit of Target follows Type: mm for a position command,
@@ -55,7 +60,8 @@ typedef struct
     double Target;                      // mm when Position, mm/s when Velocity
 } MotionCommand;
 
-// the input a scan could not use, PLCopen's ErrorID. when several are broken, the first in this order
+// the input a scan could not use, PLCopen's ErrorID. when several are broken, the first in this order,
+// DECELERATION_APPLICABLE checked right after JERK_APPLICABLE (appended, so no id moved)
 typedef enum
 {
     MOTION_ERROR_NONE = 0,
@@ -70,6 +76,7 @@ typedef enum
     MOTION_ERROR_WINDOW = 9,            // InPositionWindow or InVelocityWindow not finite, or not above zero
     MOTION_ERROR_COMMAND_TYPE = 10,     // neither MOTION_COMMAND_POSITION nor MOTION_COMMAND_VELOCITY
     MOTION_ERROR_COMMAND_TARGET = 11,   // NaN or infinite
+    MOTION_ERROR_DECELERATION_APPLICABLE = 12,  // State.DecelerationApplicable NaN, infinite or negative
 } MotionErrorId;
 
 // what a scan did that a normal step does not, bits of TrajectoryStep.Warnings. several can be set at once
@@ -80,16 +87,18 @@ typedef enum
 #define MOTION_WARNING_LIMIT_AHEAD      0x10u   // the hardest stop from the entry state ends outside a software limit
 #define MOTION_WARNING_TARGET_CLAMPED   0x20u   // the position target lies past a software limit, the limit is the target
 #define MOTION_WARNING_VELOCITY_CLAMPED 0x40u   // the velocity command is above MaxVelocity, MaxVelocity is the command
-#define MOTION_WARNING_JERK_RAISED      0x80u   // J_applicable is above the Jerk parameter: a lowered jerk not taken over yet
+#define MOTION_WARNING_NOT_APPLIED      0x80u   // a lowered Jerk or MaxDeceleration not taken over yet: State.JerkApplicable / DecelerationApplicable is above it
+#define MOTION_WARNING_PARK_STEP        0x100u  // the park zeroed a velocity above InVelocityWindow: that window is under what two scans of jerk zero (up to 2 Jerk deltaTime^2)
+#define MOTION_WARNING_AT_LIMIT         0x200u  // a velocity command stands at the software limit it runs at: stopped there, its velocity not reached
 
 // what the core hands back for one scan
 typedef struct
 {
     MotionState State;                  // where the axis is at the end of the scan
     double Jerk;                        // what was really applied, signed (mm/s^3)
-    double BrakeDistance;               // of the state the scan was entered with, on State.JerkApplicable, magnitude (mm)
+    double BrakeDistance;               // of the state the scan was entered with, on State.JerkApplicable and DecelerationApplicable, magnitude (mm)
     int InPosition;                     // the axis is parked on the target (position mode)
-    int InVelocity;                     // the axis is running at the commanded velocity (velocity mode)
+    int InVelocity;                     // the axis is running at the commanded velocity (velocity mode); a command of 0 standing on the limit it came back to counts
     int Error;                          // an input was rejected this scan, ErrorId says which
     MotionErrorId ErrorId;
     unsigned int Warnings;              // MOTION_WARNING_* bits
@@ -108,13 +117,25 @@ double BrakeDistance(double cur_vel, double cur_acc, double max_dec, double jerk
 //
 // In a velocity command there is no target to stop at, so only the software limits bound the travel:
 // with them unset (PositiveLimit <= NegativeLimit) the axis runs on for ever, with them set it comes
-// to rest on the limit. A velocity above MaxVelocity is clamped to it.
+// to rest on the limit (MOTION_WARNING_AT_LIMIT while it stands there). A command of 0 outside a limit
+// drives back to it and stands on it (InVelocity). A velocity above MaxVelocity is clamped to it.
+//
+// Every motion ends in a park: on the target, on the commanded velocity, or on the limit a velocity
+// command runs at or came back to - within the window, and with a velocity and an acceleration the
+// jerk alone would bring to rest within two scans (a rest takes two jerk phases, a scan draws one).
+// MOTION_WARNING_PARK_STEP says the velocity zeroed was above InVelocityWindow.
 //
 // Input that cannot be used is never taken, and the scan says so in Error / ErrorId:
 // - a broken limit set: the axis brakes to a stop (a velocity command of 0) on State.LastValidLimits,
 //   the whole previous set. with none yet, on the motion parameters handed in when those four are
 //   valid, software limits off; with none of that, it is frozen (MOTION_WARNING_FROZEN)
-// - a broken State.JerkApplicable: the same stop, on State.LastValidJerkApplicable (none: the parameter)
+// - a broken State.JerkApplicable or DecelerationApplicable: the same stop, on the last valid one
+//   (State.LastValidJerkApplicable / LastValidDecelerationApplicable; none: the parameter)
+//
+// A Jerk or MaxDeceleration lowered while the hardest stop on it would end past the target or a
+// software limit is not taken over: just enough of the old one until the new one fits (MOTION_WARNING_NOT_APPLIED).
+// The values in force are State.JerkApplicable / DecelerationApplicable; the scan the warning falls
+// and both equal what was handed in is the one the new values were taken over on
 // - a broken command: the same stop, on the limits handed in
 // - a broken state or scan period: nothing can be integrated, the state comes back as it was (FROZEN)
 // The core does not latch: valid input on the next scan is followed again. Holding the axis in an

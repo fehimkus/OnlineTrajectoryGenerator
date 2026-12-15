@@ -22,10 +22,10 @@
 167 167 0 jog: velocity | x param
 167 167 0 jog: kinematics | rel
 167 167 0 jog: status | scans
-165 167 0 moving limits, all four random | mm past target or limit
+167 167 0 moving limits, all four random | mm past target or limit
 167 167 0 moving limits: jerk | x param
 167 167 0 moving limits: acceleration | x param
-165 167 0.35390791359083074 moving limits: velocity | x param
+167 167 0 moving limits: velocity | x param
 167 167 0 moving limits: kinematics | rel
 167 167 0 moving limits: status | scans
 167 167 0 velocity, all four random | mm/s past the command

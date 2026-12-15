@@ -11,7 +11,7 @@
 133 133 0 slow axes, 1 ms: velocity | x param
 133 133 0 slow axes, 1 ms: kinematics | rel
 133 133 0 slow axes, 1 ms: status | scans
-198 200 0.00013631867813401755 ordinary axes, 1 ms: moves | mm
+200 200 0 ordinary axes, 1 ms: moves | mm
 200 200 0 ordinary axes, 1 ms: parked | 
 200 200 0 ordinary axes, 1 ms: jerk | x param
 200 200 0 ordinary axes, 1 ms: acceleration | x param
@@ -25,7 +25,7 @@
 50 50 0 ordinary axes, 0.1 ms: velocity | x param
 50 50 0 ordinary axes, 0.1 ms: kinematics | rel
 50 50 0 ordinary axes, 0.1 ms: status | scans
-212 267 0.41465450197790688 everything, ramps to 5 ms, 1 ms: moves | mm
+239 267 0.41465450197790688 everything, ramps to 5 ms, 1 ms: moves | mm
 267 267 0 everything, ramps to 5 ms, 1 ms: parked | 
 267 267 0 everything, ramps to 5 ms, 1 ms: jerk | x param
 267 267 0 everything, ramps to 5 ms, 1 ms: acceleration | x param
