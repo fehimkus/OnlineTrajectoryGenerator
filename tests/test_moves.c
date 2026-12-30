@@ -21,7 +21,7 @@ static Sweep RunSweep(const char *name, long moves, double dt, double tv_lo, dou
     for (long i = 0; i < moves; i++)
     {
         if (!TestCase(0, i)) continue;
-        MotionLimits p;
+        MotionConstraints p;
         TestRandomParameters(&p, tv_lo, tv_hi, tj_lo, tj_hi);
         TestWindowFor(&p, dt);
 
@@ -86,7 +86,7 @@ static void ReportSweep(const char *name, const Sweep *s, int must)
 }
 
 // a state the parameters allow: its acceleration does not carry the velocity past MaxVelocity
-static MotionState RandomState(const MotionLimits *p, double x)
+static MotionState RandomState(const MotionConstraints *p, double x)
 {
     for (;;)
     {
@@ -97,7 +97,7 @@ static MotionState RandomState(const MotionLimits *p, double x)
 }
 
 // a random command for the axis: a position target somewhere around, or a velocity command
-static MotionCommand RandomCommand(const MotionLimits *p, double x)
+static MotionCommand RandomCommand(const MotionConstraints *p, double x)
 {
     MotionCommand c;
     if (TestUniform() < 0.6) { c.Type = MOTION_COMMAND_POSITION; c.Target = x + (TestSign() * TestLogUniform(1e-3, 30.0) * p->MaxVelocity); }
@@ -106,7 +106,7 @@ static MotionCommand RandomCommand(const MotionLimits *p, double x)
 }
 
 // software limits around x, sometimes none, sometimes with x already outside
-static void RandomLimits(MotionLimits *p, double x)
+static void RandomLimits(MotionConstraints *p, double x)
 {
     const double u = TestUniform();
     if (u < 0.3) return;
@@ -135,8 +135,8 @@ int main(int argc, char **argv)
         for (int k = 0; k < 3; k++)
         {
             if (!TestCase(0, k)) continue;
-            MotionLimits p;
-            MotionLimitsInit(&p);
+            MotionConstraints p;
+            MotionConstraintsInit(&p);
             p.MaxVelocity = cases[k][0]; p.MaxAcceleration = cases[k][1]; p.MaxDeceleration = cases[k][2]; p.Jerk = cases[k][3];
             const MotionCommand cmd = { MOTION_COMMAND_POSITION, target[k] };
             MotionState st = { 0.0, 0.0, 0.0, 0.0 };
@@ -197,13 +197,13 @@ int main(int argc, char **argv)
         for (long i = 0; i < n; i++)
         {
             if (!TestCase(0, i)) continue;
-            MotionLimits p;
+            MotionConstraints p;
             TestRandomParameters(&p, 0.05, 5.0, 0.02, 3.0);
             TestWindowFor(&p, 1e-3);
             TestVelocityWindowFor(&p, 1e-3);
             const double x0 = TestSign() * TestUniform() * 10.0 * p.MaxVelocity;
             RandomLimits(&p, x0);
-            MotionLimits q = p;
+            MotionConstraints q = p;
             q.NegativeLimit = -p.PositiveLimit;
             q.PositiveLimit = -p.NegativeLimit;
             MotionState f = RandomState(&p, x0);
@@ -253,7 +253,7 @@ int main(int argc, char **argv)
         for (long i = 0; i < n; i++)
         {
             if (!TestCase(0, i)) continue;
-            MotionLimits p;
+            MotionConstraints p;
             TestRandomParameters(&p, 0.05, 5.0, 0.02, 3.0);
             TestVelocityWindowFor(&p, 1e-3);
             const MotionCommand cmd = { MOTION_COMMAND_VELOCITY, TestSign() * TestUniform() * p.MaxVelocity };
@@ -290,7 +290,7 @@ int main(int argc, char **argv)
         for (long i = 0; i < n; i++)
         {
             if (!TestCase(0, i)) continue;
-            MotionLimits p;
+            MotionConstraints p;
             TestRandomParameters(&p, 0.05, 3.0, 0.03, 2.0);
             TestWindowFor(&p, 1e-3);
             TestVelocityWindowFor(&p, 1e-3);
@@ -317,7 +317,7 @@ int main(int argc, char **argv)
             for (long k = 0; k < PURE_SCANS; k++)
             {
                 // another axis, anything at all
-                MotionLimits q;
+                MotionConstraints q;
                 TestRandomParameters(&q, 0.01, 5.0, 0.005, 3.0);
                 MotionState o = { TestSign() * TestLogUniform(1e-3, 1e6), TestSign() * TestUniform() * 3.0 * q.MaxVelocity,
                                   TestSign() * TestUniform() * 3.0 * q.MaxAcceleration, TestUniform() * 3.0 * q.Jerk };
@@ -332,7 +332,7 @@ int main(int argc, char **argv)
                 (void)GenerateTrajectory(&o, &q, &oc, odt);
 
                 const MotionState in_s = st;
-                const MotionLimits in_p = p;
+                const MotionConstraints in_p = p;
                 const MotionCommand in_c = cmd;
                 const TrajectoryStep step = GenerateTrajectory(&st, &p, &cmd, 1e-3);
                 const TrajectoryStep again = GenerateTrajectory(&st, &p, &cmd, 1e-3);
@@ -369,8 +369,8 @@ int main(int argc, char **argv)
         {
             for (int k = 0; k < 4; k++)
             {
-                MotionLimits p;
-                MotionLimitsInit(&p);
+                MotionConstraints p;
+                MotionConstraintsInit(&p);
                 p.MaxVelocity = 100.0; p.MaxAcceleration = 1000.0; p.MaxDeceleration = 1000.0; p.Jerk = 10000.0;
                 double *slot[4] = { &p.MaxVelocity, &p.MaxAcceleration, &p.MaxDeceleration, &p.Jerk };
                 *slot[field] = bad[k];
@@ -386,8 +386,8 @@ int main(int argc, char **argv)
                 if (!passed && TestRateShow(&rate)) printf("        motion parameter %d = %g: moved to %g\n", field, bad[k], step.State.Position);
             }
         }
-        MotionLimits p;
-        MotionLimitsInit(&p);
+        MotionConstraints p;
+        MotionConstraintsInit(&p);
         p.MaxVelocity = 100.0; p.MaxAcceleration = 1000.0; p.MaxDeceleration = 1000.0; p.Jerk = 10000.0;
         const MotionCommand cmd = { MOTION_COMMAND_POSITION, 100.0 };
         const double periods[2] = { 0.0, -1e-3 };

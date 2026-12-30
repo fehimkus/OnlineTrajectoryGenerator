@@ -12,7 +12,8 @@ extern "C" {
 #  define MOTION_RESTRICT
 #endif
 
-// what it is not allowed to exceed. all magnitudes except the two position limits
+// what this scan may not exceed: the motion parameters, the software limits and the windows. all
+// magnitudes except the two position limits
 typedef struct
 {
     double MaxVelocity;                 // mm/s, 0 is a feed hold: brake and stand
@@ -23,7 +24,11 @@ typedef struct
     double PositiveLimit;               // mm, ignored together with NegativeLimit when not ordered
     double InPositionWindow;            // mm, the axis is declared to be on the target inside this
     double InVelocityWindow;            // mm/s, the same idea for the velocity mode
-} MotionLimits;
+} MotionConstraints;
+
+// the names before the rename, so code written for them still builds
+typedef MotionConstraints MotionLimits;
+#define MotionLimitsInit MotionConstraintsInit
 
 // what the axis is doing right now. JerkApplicable and DecelerationApplicable are the jerk and the
 // deceleration the last scan was solved with: fed back with the rest of the state, they are how a
@@ -40,7 +45,7 @@ typedef struct
     double Velocity;                    // mm/s, signed
     double Acceleration;                // mm/s^2, signed
     double JerkApplicable;              // mm/s^3, written by the core, handed back by the caller
-    MotionLimits LastValidLimits;       // written by the core, handed back by the caller. zeroed: none yet
+    MotionConstraints LastValidLimits;       // written by the core, handed back by the caller. zeroed: none yet
     double LastValidJerkApplicable;     // mm/s^3, written by the core, handed back by the caller. 0: the parameter
     double DecelerationApplicable;      // mm/s^2, written by the core, handed back by the caller
     double LastValidDecelerationApplicable;     // mm/s^2, written by the core, handed back by the caller. 0: the parameter
@@ -104,8 +109,8 @@ typedef struct
     unsigned int Warnings;              // MOTION_WARNING_* bits
 } TrajectoryStep;
 
-// zeroes the limits and puts back the two window defaults a C struct cannot carry on its own
-void MotionLimitsInit(MotionLimits *limits);
+// zeroes the set and puts back the two window defaults a C struct cannot carry on its own
+void MotionConstraintsInit(MotionConstraints *limits);
 
 // distance the axis covers if it starts braking right now, until standstill. magnitude
 double BrakeDistance(double cur_vel, double cur_acc, double max_dec, double jerk);
@@ -119,6 +124,8 @@ double BrakeDistance(double cur_vel, double cur_acc, double max_dec, double jerk
 // with them unset (PositiveLimit <= NegativeLimit) the axis runs on for ever, with them set it comes
 // to rest on the limit (MOTION_WARNING_AT_LIMIT while it stands there). A command of 0 outside a limit
 // drives back to it and stands on it (InVelocity). A velocity above MaxVelocity is clamped to it.
+// A feed hold (MaxVelocity 0) outside a limit may not drive back: it stops where it can and stands
+// there (InVelocity, MOTION_WARNING_OUTSIDE_LIMIT stays set); released, it drives back.
 //
 // Every motion ends in a park: on the target, on the commanded velocity, or on the limit a velocity
 // command runs at or came back to - within the window, and with a velocity and an acceleration the
@@ -141,7 +148,7 @@ double BrakeDistance(double cur_vel, double cur_acc, double max_dec, double jerk
 // The core does not latch: valid input on the next scan is followed again. Holding the axis in an
 // error stop until it is reset is the motion layer's job.
 TrajectoryStep GenerateTrajectory(const MotionState *MOTION_RESTRICT state,
-                                  const MotionLimits *MOTION_RESTRICT limits,
+                                  const MotionConstraints *MOTION_RESTRICT limits,
                                   const MotionCommand *MOTION_RESTRICT command,
                                   double deltaTime);
 

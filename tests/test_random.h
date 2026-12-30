@@ -50,7 +50,7 @@ static double Draw(int kind)
     return TestLogUniform(0.01, 100.0);
 }
 
-static void Change(MotionLimits *p, const MotionLimits *base, int param, int kind, double dt)
+static void Change(MotionConstraints *p, const MotionConstraints *base, int param, int kind, double dt)
 {
     double *slot[4] = { &p->MaxVelocity, &p->MaxAcceleration, &p->MaxDeceleration, &p->Jerk };
     const double from[4] = { base->MaxVelocity, base->MaxAcceleration, base->MaxDeceleration, base->Jerk };
@@ -67,14 +67,14 @@ static void Change(MotionLimits *p, const MotionLimits *base, int param, int kin
     TestVelocityWindowFor(p, dt);
 }
 
-static int ShortRamp(const MotionLimits *p, const MotionState *st, double dt)
+static int ShortRamp(const MotionConstraints *p, const MotionState *st, double dt)
 {
     return TestRampScans(p, st->JerkApplicable, dt) < RAMP_SCANS_OK;     // on the jerk the core runs on, the velocity ramp counted (test_util.h)
 }
 
 // where the move has to stop: the target, or the limit in front of it; a jog stops at the limit it
 // runs at, or - told 0 - at the one it is past
-static double Effective(const MotionLimits *p, const MotionCommand *cmd, const MotionState *st, int limits_on)
+static double Effective(const MotionConstraints *p, const MotionCommand *cmd, const MotionState *st, int limits_on)
 {
     if (cmd->Type == MOTION_COMMAND_VELOCITY)
     {
@@ -87,7 +87,7 @@ static double Effective(const MotionLimits *p, const MotionCommand *cmd, const M
 
 // how far past the target, and past each limit, the hardest stop from here already goes - or the
 // axis itself, when a limit was moved past it
-static void Forced(const MotionState *st, const MotionLimits *p, double goal, double side0, int limits_on, double *over, double *breach)
+static void Forced(const MotionState *st, const MotionConstraints *p, double goal, double side0, int limits_on, double *over, double *breach)
 {
     *over = fmax(*over, TestStopPast(st, p, goal, (side0 > 0.0) ? 1.0 : -1.0));
     if (limits_on)
@@ -102,7 +102,7 @@ static void Forced(const MotionState *st, const MotionLimits *p, double goal, do
 // a velocity segment starts at a change: the command as the core will hold it (clamped to
 // MaxVelocity), the way it is approached from the velocity it has, and how far past it the state's
 // acceleration already carries it (its settling velocity on the jerk parameter)
-static void VelocitySegment(const MotionState *st, const MotionLimits *p, const MotionCommand *cmd,
+static void VelocitySegment(const MotionState *st, const MotionConstraints *p, const MotionCommand *cmd,
                             double *v_cmd, double *way, double *forced, double *over)
 {
     const double settle = st->Velocity + ((st->Acceleration * fabs(st->Acceleration)) / (2.0 * p->Jerk));
@@ -115,11 +115,11 @@ static void VelocitySegment(const MotionState *st, const MotionLimits *p, const 
 static void RunMove(Score *sc, int param, int kind, int variant)
 {
     const double dt = 1e-3;
-    MotionLimits base;
+    MotionConstraints base;
     TestRandomParameters(&base, 0.05, 2.0, 0.03, 1.0);
     TestWindowFor(&base, dt);
     TestVelocityWindowFor(&base, dt);
-    MotionLimits p = base;
+    MotionConstraints p = base;
 
     const int limits_on = (variant != V_PLAIN) && (variant != V_VELOCITY);
     const int velmode = (variant == V_VELOCITY);

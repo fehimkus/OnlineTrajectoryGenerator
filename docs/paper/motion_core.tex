@@ -71,9 +71,9 @@ $\Delta t$ is the scan period. Primes denote end-of-scan values.
 
 \begin{lstlisting}
 typedef struct { double MaxVelocity, MaxAcceleration, MaxDeceleration, Jerk,
-                 NegativeLimit, PositiveLimit, InPositionWindow, InVelocityWindow; } MotionLimits;
+                 NegativeLimit, PositiveLimit, InPositionWindow, InVelocityWindow; } MotionConstraints;
 typedef struct { double Position, Velocity, Acceleration, JerkApplicable;
-                 MotionLimits LastValidLimits; double LastValidJerkApplicable;
+                 MotionConstraints LastValidLimits; double LastValidJerkApplicable;
                  double DecelerationApplicable, LastValidDecelerationApplicable; } MotionState;
 typedef enum   { MOTION_COMMAND_POSITION, MOTION_COMMAND_VELOCITY } MotionCommandKind;
 typedef struct { MotionCommandKind Type; double Target; } MotionCommand;
@@ -81,7 +81,7 @@ typedef struct { MotionState State; double Jerk, BrakeDistance; int InPosition, 
                  int Error; MotionErrorId ErrorId; unsigned Warnings; } TrajectoryStep;
 
 double BrakeDistance(double v, double a, double max_dec, double jerk);   /* magnitude, to v = 0 */
-TrajectoryStep GenerateTrajectory(const MotionState *, const MotionLimits *,
+TrajectoryStep GenerateTrajectory(const MotionState *, const MotionConstraints *,
                                   const MotionCommand *, double deltaTime);
 \end{lstlisting}
 
@@ -494,7 +494,7 @@ strategy chosen for it.
     target & the hardest stop at the change cannot stop short & forced overshoot, then back (\code{FORCED\_OVERSHOOT}); forced only by a target moved closer or a state handed in, never by a parameter change \\
     software limit & the hardest stop cannot stop short, or the axis starts outside & only as far as that stop; drives back whatever the command \\
     command & a target past a limit, a velocity above MaxVelocity & clamped (\code{TARGET\_CLAMPED}, \code{VELOCITY\_CLAMPED}) \\
-    MaxVelocity $=0$ & feed hold & a velocity command of 0, no error \\
+    MaxVelocity $=0$ & feed hold & a velocity command of 0, no error; outside a software limit too it stops where it can and stands there, and drives back once released \\
     the whole set & broken input & a stop on the last valid set, frozen with none \\
     velocity, acceleration & the park (at the goal, at velocity) & a rest the jerk alone finishes within two scans; the window only says close enough; a velocity zeroed above InVelocityWindow is reported (\code{PARK\_STEP}) \\
     MaxVelocity after a turn & a stop on a limit or target turns the axis & open: whether a forced case may raise the jerk past the cap \\

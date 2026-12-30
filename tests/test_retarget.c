@@ -20,14 +20,14 @@ typedef struct
 } Tally;
 
 // time it may take to park from here, generous: the way there, and back from a brake still running away
-static double Budget(const MotionState *st, const MotionLimits *p, double target)
+static double Budget(const MotionState *st, const MotionConstraints *p, double target)
 {
     const double away = fmax(0.0, -TestStopReach(st, p, target));
     return ((fabs(target - st->Position) + (2.0 * away)) / p->MaxVelocity) + (20.0 * p->MaxVelocity / fmin(p->MaxAcceleration, p->MaxDeceleration))
            + (20.0 * fmax(p->MaxAcceleration, p->MaxDeceleration) / p->Jerk) + (20.0 * fabs(st->Acceleration) / p->Jerk) + 5.0;
 }
 
-static void Chain(const MotionLimits *p, double step_lo, double step_hi, Tally *tl, const char *name)
+static void Chain(const MotionConstraints *p, double step_lo, double step_hi, Tally *tl, const char *name)
 {
     const double dt = 1e-3;
     const long changes = (long)TestLogUniform(10.0, 1001.0);
@@ -113,11 +113,11 @@ int main(int argc, char **argv)
         for (long i = 0; i < n; i++)
         {
             if (!TestCase(0, i)) continue;
-            MotionLimits p;
+            MotionConstraints p;
             double lo = 1e-3, hi = 1.0;
             if (b < N_NAMED)
             {
-                MotionLimitsInit(&p);
+                MotionConstraintsInit(&p);
                 p.MaxVelocity = B[b][0];
                 p.MaxAcceleration = B[b][1];
                 p.MaxDeceleration = B[b][2];

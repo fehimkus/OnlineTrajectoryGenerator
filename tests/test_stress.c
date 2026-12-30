@@ -19,7 +19,7 @@ static void Stress(const char *name, int vel_mode, int trig_lo, int trig_hi, lon
     for (long i = 0; i < moves; i++)
     {
         if (!TestCase(0, i)) continue;
-        MotionLimits p;
+        MotionConstraints p;
         TestRandomParameters(&p, 0.05, 3.0, 0.03, 2.0);
         TestWindowFor(&p, dt);
         TestVelocityWindowFor(&p, dt);

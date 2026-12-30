@@ -38,11 +38,11 @@ typedef struct
 } Run;
 
 // second command (if switch_at >= 0) handed in at that time, on the state reached
-static Run RunVelocity(const MotionLimits *base, MotionState st, double cmd1, double switch_at, double cmd2, int mode, double dt, double dt_max,
+static Run RunVelocity(const MotionConstraints *base, MotionState st, double cmd1, double switch_at, double cmd2, int mode, double dt, double dt_max,
                        double *forced)
 {
     Run r = { 0.0, 0, 0.0, 0, { 0 } };
-    MotionLimits p = *base;
+    MotionConstraints p = *base;
     TestWindowFor(&p, dt_max);
     TestVelocityWindowFor(&p, dt_max);
     MotionCommand cmd = { MOTION_COMMAND_VELOCITY, cmd1 };
@@ -92,7 +92,7 @@ static Run RunVelocity(const MotionLimits *base, MotionState st, double cmd1, do
     return r;
 }
 
-static void Judge(TestRate *rate, TestRuleRates *rules, TestRules *total, const char *name, const MotionLimits *p,
+static void Judge(TestRate *rate, TestRuleRates *rules, TestRules *total, const char *name, const MotionConstraints *p,
                   const Run *r, double forced, double vwin, double t_hi, double t_lo, int timed)
 {
     const int rules_ok = TestRulesJudge(rules, &r->rules);
@@ -122,7 +122,7 @@ static void SameSign(const char *name, double dt, long changes)
     for (long i = 0; i < changes; i++)
     {
         if (!TestCase(0, i)) continue;
-        MotionLimits p;
+        MotionConstraints p;
         TestRandomParameters(&p, 0.05, 3.0, 0.03, 2.0);
         const double sgn = TestSign();
         const int kind = (int)(i % 4);         // standing -> v, v -> standing, v -> faster, v -> slower
@@ -137,7 +137,7 @@ static void SameSign(const char *name, double dt, long changes)
         double forced = 0.0;
         const MotionState s0 = { 0.0, sgn * v0, 0.0, 0.0 };
         Run r = RunVelocity(&p, s0, sgn * v1, -1.0, 0.0, DT_FIXED, dt, dt, &forced);
-        MotionLimits pw = p;
+        MotionConstraints pw = p;
         TestVelocityWindowFor(&pw, dt);
         double t_hi = (t_best * (1.0 + SLOW_TOL)) + (SLOW_SCANS * dt), t_lo = t_best - (SLOW_SCANS * dt);
         if (fabs(v1 - v0) <= (p.Jerk * dt * dt)) t_lo = 0.0;      // within one scan of jerk the at-velocity park lands it on the first scan, by design
@@ -184,7 +184,7 @@ int main(int argc, char **argv)
         for (long i = 0; i < n; i++)
         {
             if (!TestCase(0, i)) continue;
-            MotionLimits p;
+            MotionConstraints p;
             TestRandomParameters(&p, 0.05, 3.0, 0.03, 2.0);
             const double sgn = TestSign();
             const double v0 = TestLogUniform(0.01, 1.0) * p.MaxVelocity, v1 = TestLogUniform(0.01, 1.0) * p.MaxVelocity;
@@ -193,7 +193,7 @@ int main(int argc, char **argv)
             double forced = 0.0;
             const MotionState s0 = { 0.0, sgn * v0, 0.0, 0.0 };
             const Run r = RunVelocity(&p, s0, -sgn * v1, -1.0, 0.0, DT_FIXED, dt, dt, &forced);
-            MotionLimits pw = p;
+            MotionConstraints pw = p;
             TestVelocityWindowFor(&pw, dt);
             Judge(&rate, &rules, &total, "crossing zero", &p, &r, forced, pw.InVelocityWindow,
                   (t_hi * (1.0 + SLOW_TOL)) + (SLOW_SCANS * dt), t_lo - (SLOW_SCANS * dt), 1);
@@ -214,7 +214,7 @@ int main(int argc, char **argv)
         for (long i = 0; i < n; i++)
         {
             if (!TestCase(0, i)) continue;
-            MotionLimits p;
+            MotionConstraints p;
             TestRandomParameters(&p, 0.05, 3.0, 0.03, 2.0);
             MotionState s0 = { 0.0, 0.0, 0.0, 0.0 };
             for (;;)        // a state the parameters allow: its acceleration does not carry it past MaxVelocity
@@ -229,7 +229,7 @@ int main(int argc, char **argv)
             const double t_change = PhaseTime(fabs(cmd1) + 1e-9, fmin(p.MaxAcceleration, p.MaxDeceleration), p.Jerk);
             double forced = 0.0;
             const Run r = RunVelocity(&p, s0, cmd1, (k == 1) ? (TestUniform() * t_change) : -1.0, cmd2, DT_FIXED, dt, dt, &forced);
-            MotionLimits pw = p;
+            MotionConstraints pw = p;
             TestVelocityWindowFor(&pw, dt);
             Judge(&rate, &rules, &total, (k == 0) ? "any start" : "new command", &p, &r, forced, pw.InVelocityWindow, 0.0, 0.0, 0);
         }
@@ -250,13 +250,13 @@ int main(int argc, char **argv)
         for (long i = 0; i < n; i++)
         {
             if (!TestCase(0, i)) continue;
-            MotionLimits p;
+            MotionConstraints p;
             TestRandomParameters(&p, 0.1, 2.0, 0.1, 1.0);
             const MotionState s0 = { 0.0, ((2.0 * TestUniform()) - 1.0) * p.MaxVelocity, 0.0, 0.0 };
             const double cmd = ((2.0 * TestUniform()) - 1.0) * p.MaxVelocity;
             double forced = 0.0;
             const Run r = RunVelocity(&p, s0, cmd, -1.0, 0.0, (k == 0) ? DT_JITTER_MILD : DT_JITTER_HARSH, dt, dt_max, &forced);
-            MotionLimits pw = p;
+            MotionConstraints pw = p;
             TestVelocityWindowFor(&pw, dt_max);
             Judge(&rate, &rules, &total, (k == 0) ? "jitter mild" : "jitter harsh", &p, &r, forced, pw.InVelocityWindow, 0.0, 0.0, 0);
         }

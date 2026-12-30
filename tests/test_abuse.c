@@ -57,8 +57,8 @@ typedef struct
 typedef struct
 {
     MotionState st;
-    MotionLimits p;
-    const MotionLimits *base;
+    MotionConstraints p;
+    const MotionConstraints *base;
     MotionCommand cmd;
     double dt, t, seg_dist;         // seg_dist: length of the position move in hand, for "close to target"
     int parked;                     // the last scan reported InPosition / InVelocity
@@ -88,7 +88,7 @@ static void Scan(Sim *s)
 // time it may take from here with the parameters in force, generous
 static double Budget(const Sim *s)
 {
-    const MotionLimits *p = &s->p;
+    const MotionConstraints *p = &s->p;
     double travel = 0.0;
     if (s->cmd.Type == MOTION_COMMAND_POSITION)     // the way there, and back from a brake still running away
     {
@@ -284,7 +284,7 @@ static Script DrawScript(void)
     return sc;
 }
 
-static void RunScript(const MotionLimits *base, const Script *sc, Tally *tl)
+static void RunScript(const MotionConstraints *base, const Script *sc, Tally *tl)
 {
     const double dt = 1e-3;
     const double dist = (3.0 * base->MaxVelocity * base->MaxVelocity / fmin(base->MaxAcceleration, base->MaxDeceleration)) + (2.0 * base->MaxVelocity);      // ramps plus two seconds of cruise
@@ -349,10 +349,10 @@ static void Report(const char *name, const Tally *tl, long scripts)
     TestRuleRatesReport(line, "scripts", &tl->rules, &tl->total);
 }
 
-static MotionLimits Axis(const double row[4])
+static MotionConstraints Axis(const double row[4])
 {
-    MotionLimits p;
-    MotionLimitsInit(&p);
+    MotionConstraints p;
+    MotionConstraintsInit(&p);
     p.MaxVelocity = row[0];
     p.MaxAcceleration = row[1];
     p.MaxDeceleration = row[2];
@@ -404,7 +404,7 @@ int main(int argc, char **argv)
         for (long i = 0; i < n; i++)
         {
             if (!TestCase(0, i)) continue;
-            MotionLimits base;
+            MotionConstraints base;
             Script sc;
             if (test_full)
             {

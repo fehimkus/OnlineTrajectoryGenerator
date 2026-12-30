@@ -28,10 +28,10 @@ typedef struct
     TestRules rules;
 } Result;
 
-static Result RunMove(const MotionLimits *base, double dist, int mode, double dt, double dt_max)
+static Result RunMove(const MotionConstraints *base, double dist, int mode, double dt, double dt_max)
 {
     Result r = { 0 };
-    MotionLimits p = *base;
+    MotionConstraints p = *base;
     TestWindowFor(&p, dt_max);      // the windows have to cover the longest scan
     TestVelocityWindowFor(&p, dt_max);
     const MotionCommand cmd = { MOTION_COMMAND_POSITION, dist };
@@ -62,11 +62,11 @@ static void Jitter(const char *name, int mode, double dt_max, long moves)
     for (long i = 0; i < moves; i++)
     {
         if (!TestCase(0, i)) continue;
-        MotionLimits p;
+        MotionConstraints p;
         TestRandomParameters(&p, 0.1, 2.0, 0.1, 1.0);       // ramps of 100 scans and more: granularity is not what is tested here
         const double dist = TestLogUniform(1e-2, 20.0) * p.MaxVelocity;
         const Result r = RunMove(&p, dist, mode, 1e-3, dt_max);
-        MotionLimits pw = p;
+        MotionConstraints pw = p;
         TestWindowFor(&pw, dt_max);
         const int rules_ok = TestRulesJudge(&rules, &r.rules);
         if (r.nan) rules.nan_runs++;
@@ -102,14 +102,14 @@ int main(int argc, char **argv)
         for (long i = 0; i < n; i++)
         {
             if (!TestCase(0, i)) continue;
-            MotionLimits p;
+            MotionConstraints p;
             TestRandomParameters(&p, 0.01, 5.0, 0.005, 3.0);       // down to ramps of a few scans, where the overshoot lives
             const double dist = TestLogUniform(1e-2, 30.0) * p.MaxVelocity;
             const Result coarse = RunMove(&p, dist, DT_FIXED, 1e-3, 1e-3);
             TestRulesJudge(&rules, &coarse.rules);
             TestRulesAdd(&rtotal, &coarse.rules);
             if (coarse.nan) rules.nan_runs++;
-            MotionLimits pw = p;
+            MotionConstraints pw = p;
             TestWindowFor(&pw, 1e-3);
             if (coarse.past <= TestPastTol(&pw)) continue;      // nothing to scale
             over_coarse++;

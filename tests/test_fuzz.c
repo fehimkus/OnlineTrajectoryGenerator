@@ -33,9 +33,9 @@ static double PhaseTime(double v, double a, double j)
 // motion parameters over nine decades; jerk ramp tj = min(A, D) / J, the time scale t_char the
 // shortest speeding up to MaxVelocity and braking from it. inside the envelope the jerk ramp is kept
 // within 1/30 of the velocity ramp, so a case stays a few thousand scans
-static void WildAxis(MotionLimits *p, int inside, double *t_char, double *tj)
+static void WildAxis(MotionConstraints *p, int inside, double *t_char, double *tj)
 {
-    MotionLimitsInit(p);
+    MotionConstraintsInit(p);
     p->MaxVelocity = TestLogUniform(1e-3, 1e6);
     p->MaxAcceleration = p->MaxVelocity / TestLogUniform(1e-3, 10.0);
     p->MaxDeceleration = p->MaxVelocity / TestLogUniform(1e-3, 10.0);
@@ -52,7 +52,7 @@ static double Pick(double exact, double drawn, double p_exact)
 }
 
 // a start state anywhere, limits around it (or none, or behind it), a command of any kind
-static void WildStart(MotionLimits *p, double t_char, MotionState *st, MotionCommand *cmd)
+static void WildStart(MotionConstraints *p, double t_char, MotionState *st, MotionCommand *cmd)
 {
     const double V = p->MaxVelocity;
     const double reach = V * t_char;        // what one ramp covers: the length scale of the axis
@@ -111,7 +111,7 @@ static void WildStart(MotionLimits *p, double t_char, MotionState *st, MotionCom
 // redrawn down to a hundredth of that); outside: from 20 scans per ramp to several ramps per scan
 static void Run(Tally *tl, int inside, int jitter)
 {
-    MotionLimits p;
+    MotionConstraints p;
     double t_char, tj;
     WildAxis(&p, inside, &t_char, &tj);
     tj = TestRampScans(&p, 0.0, 1.0);       // the ramp the axis really runs: a triangular one is sqrt(V / J), shorter than min(A, D) / J
@@ -203,7 +203,7 @@ int main(int argc, char **argv)
         for (long i = 0; i < n; i++)
         {
             if (!TestCase(0, i)) continue;
-            MotionLimits p;
+            MotionConstraints p;
             double t_char, tj;
             WildAxis(&p, TestUniform() < 0.5, &t_char, &tj);
             const double dt = Pick(0.0, tj * TestLogUniform(1e-3, 100.0), 0.05);

@@ -97,3 +97,10 @@
 32 32 0 plain moves: velocity | x param
 32 32 0 plain moves: kinematics | rel
 32 32 0 plain moves: status | scans
+160 160 0 feed hold outside a limit | scans moved
+160 160 0 feed hold outside a limit, released | mm
+160 160 0 feed hold outside a limit: jerk | x param
+160 160 0 feed hold outside a limit: acceleration | x param
+160 160 0 feed hold outside a limit: velocity | x param
+160 160 0 feed hold outside a limit: kinematics | rel
+160 160 0 feed hold outside a limit: status | scans

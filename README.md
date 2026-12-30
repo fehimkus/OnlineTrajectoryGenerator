@@ -7,7 +7,7 @@ between calls. Once per cycle the core is handed *where the axis is*, *what it m
 *where it is told to go*, and it returns the state one cycle later:
 
 ```c
-TrajectoryStep GenerateTrajectory(const MotionState *state, const MotionLimits *limits,
+TrajectoryStep GenerateTrajectory(const MotionState *state, const MotionConstraints *limits,
                                   const MotionCommand *command, double deltaTime);
 ```
 
@@ -156,10 +156,12 @@ once per detent. On fast clicks it merges them into one smooth motion.
 
 **What the bench taught.** Stated plainly, as everything else here:
 
-- **The core has a gap.** If a feed hold (`MaxVelocity` = 0) arrives while the axis stands outside a
-  software limit, the setpoint does not park. It wants to drive back to the limit and is not allowed
-  to move. The position stays put, within 2e-8 rev, but the commanded acceleration changes sign every
-  cycle, up to 0.5 rev/s². Five occurrences in two runs. Open.
+- **The bench found a gap in the core, now closed.** When a feed hold (`MaxVelocity` = 0) arrived
+  while the axis was outside a software limit, the setpoint did not park: it wanted to drive back to
+  the limit and was not allowed to move. The position stayed put, within 2e-8 rev, but the commanded
+  acceleration changed sign every cycle, up to 0.5 rev/s². Five occurrences in two runs. The axis now
+  stops where it can, stands there and drives back once the hold is released. That is checked in
+  simulation (`test_input`); the bench has not been run again since.
 - **The machine sets the limits, not the core.** The drive here runs on 24 V. That is half its
   48 V motor's rating, so the motor tops out near 1600 rpm. Asked for 3000 rpm, the core produced a
   perfect 3000 rpm setpoint and the motor fell behind until the safety stop tripped. Switching the
@@ -194,6 +196,11 @@ Stated plainly, because a motion core that oversells itself is worse than one th
   jerk-limited move, a few scans late. Every case is in
   `build/test-failures/full/` with how it started and what changed on the way; the list is kept in
   `CLAUDE.md` ("Open").
+- **Two tests of `quick_test` stay red, and neither is a core error.** `test_optimal`: 3 of 364 moves
+  with jerk ramps of about four scans end up to 8 ms late. That is scan granularity: at a 0.001 ms
+  scan they are 0.02 ms late. `test_scale`: one 0.17 mm move, run in both signs at ±1e9 mm, ends
+  22 ms late. That is the rounding of a double, whose steps are 1.2e-7 mm out there. The tolerances
+  are not widened to hide them.
 - **Hardware.** One drive, one unloaded motor, a 1 ms cycle (see "On real hardware"). No load, no
   multi-axis machine, no other drive yet. `deltaTime` is a plain parameter — calling the core on a
   deterministic cycle is the integrator's responsibility.
@@ -236,7 +243,10 @@ scan is cut ten times finer. Exit code: 0 passed, 1 failed on known
 defects only, 2 a regression or a new failure, plus 4 when there was an emergency.
 
 The core itself is `src/TrajectoryGenerator.h` and `src/TrajectoryGenerator.c` — the motion — plus
-`src/TrajectoryMath.h` and `src/TrajectoryMath.c`, the arithmetic it runs on: plain C99 depending on
+`src/TrajectoryMath.h` and `src/TrajectoryMath.c`, the arithmetic it runs on, and
+`src/TrajectoryFilter.h`, which on a CPU with a single precision FPU only (Cortex-M4F, ESP32) answers
+most of the search's questions in `float`, only where that is proven to be the `double` answer - the
+same bits, about half the instructions on average: plain C99 depending on
 no library at all, not even `libm` (square root, absolute value and the finiteness
 test are its own, bit for bit libm's; on a CPU without a double FPU so is the division, bit for bit
 the compiler's at a quarter of its instructions), so it drops into a controller as it is. The header is

@@ -16,7 +16,7 @@ static void Phase(double v, double a, double j, double *t, double *x)
     *x = 0.5 * v * (*t);
 }
 
-static double ShortestTime(const MotionLimits *p, double dist)
+static double ShortestTime(const MotionConstraints *p, double dist)
 {
     double ta, xa, td, xd;
     Phase(p->MaxVelocity, p->MaxAcceleration, p->Jerk, &ta, &xa);
@@ -41,9 +41,9 @@ static double ShortestTime(const MotionLimits *p, double dist)
 #define SLOW_SCANS 3.0          // plus this many scans: the move ends on a scan, parking needs one more
 
 // the move on the core: how long until it is in position, 0 if it never is
-static double CoreTime(TestRules *rules, const MotionLimits *base, const MotionCommand *cmd, double dt, double t_best)
+static double CoreTime(TestRules *rules, const MotionConstraints *base, const MotionCommand *cmd, double dt, double t_best)
 {
-    MotionLimits p = *base;
+    MotionConstraints p = *base;
     TestWindowFor(&p, dt);
     MotionState st = { 0.0, 0.0, 0.0, 0.0 };
     const long cap = (long)(((10.0 * t_best) + 5.0) / dt);
@@ -75,7 +75,7 @@ static void Sweep(const char *name, long moves, double dt, double tv_lo, double 
     for (long i = 0; i < moves; i++)
     {
         if (!TestCase(0, i)) continue;
-        MotionLimits p;
+        MotionConstraints p;
         TestRandomParameters(&p, tv_lo, tv_hi, tj_lo, tj_hi);
         const double dist = TestLogUniform(1e-2, 30.0) * p.MaxVelocity;
         const MotionCommand cmd = { MOTION_COMMAND_POSITION, TestSign() * dist };

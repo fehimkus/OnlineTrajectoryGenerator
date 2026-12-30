@@ -7,7 +7,7 @@ static const char *SCENARIO[] = { "velocity lowered", "velocity raised", "accele
                                   "deceleration lowered while braking", "jerk lowered", "jerk raised",
                                   "all four redrawn", "three random changes per move" };
 
-static void Redraw(MotionLimits *p)
+static void Redraw(MotionConstraints *p)
 {
     const double neg = p->NegativeLimit, pos = p->PositiveLimit, win = p->InPositionWindow;
     TestRandomParameters(p, 0.05, 3.0, 0.03, 2.0);
@@ -33,7 +33,7 @@ int main(int argc, char **argv)
         for (long i = 0; i < n_cases; i++)
         {
             if (!TestCase(0, i)) continue;
-            MotionLimits p;
+            MotionConstraints p;
             TestRandomParameters(&p, 0.05, 3.0, 0.03, 2.0);
             TestWindowFor(&p, dt);
 
@@ -114,7 +114,7 @@ int main(int argc, char **argv)
         for (long i = 0; i < n_cases; i++)
         {
             if (!TestCase(0, i)) continue;
-            MotionLimits p;
+            MotionConstraints p;
             TestRandomParameters(&p, 0.05, 3.0, 0.03, 2.0);
             const MotionCommand cmd = { MOTION_COMMAND_VELOCITY, TestSign() * p.MaxVelocity * (0.5 + (0.5 * TestUniform())) };
             const double cut = fabs(cmd.Target) * (0.2 + (0.6 * TestUniform()));

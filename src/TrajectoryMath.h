@@ -85,6 +85,49 @@ static inline double Div(double x, double y)
 #endif
 }
 
+// exact shorthands of a multiply: by 0.5, by 2 and by a direction of +1 or -1. where the cpu multiplies
+// doubles they are written out as that multiply; without a double fpu they are done on the bits, the same bits - a
+// zero, a subnormal, an infinity, a NaN and the ends of the exponent range are left to the multiply
+#if defined(OTG_DOUBLE_FPU) && !defined(OTG_FLOAT_FILTER)
+#define Half(x) (0.5 * (x))
+#define Twice(x) (2.0 * (x))
+#define Along(dir, x) ((dir) * (x))
+#else
+static inline double Half(double x)
+{
+    DoubleBits b;
+    b.d = x;
+    if ((((unsigned int)(b.u >> 52) & 0x7FFu) - 2u) < 0x7FDu)       // exponent 2 .. 2046
+    {
+        b.u -= 0x0010000000000000ull;
+        return b.d;
+    }
+    return (0.5 * x);
+}
+
+static inline double Twice(double x)
+{
+    DoubleBits b;
+    b.d = x;
+    if ((((unsigned int)(b.u >> 52) & 0x7FFu) - 1u) < 0x7FDu)       // exponent 1 .. 2045
+    {
+        b.u += 0x0010000000000000ull;
+        return b.d;
+    }
+    return (2.0 * x);
+}
+
+static inline double Along(double dir, double x)
+{
+    DoubleBits b;
+    DoubleBits d;
+    b.d = x;
+    d.d = dir;
+    b.u ^= (d.u & 0x8000000000000000ull);
+    return b.d;
+}
+#endif
+
 // std::min / std::max, written out so the compiler emits a plain minsd / maxsd instead of libm's
 // NaN aware fmin / fmax. same result for every value that can reach them
 static inline double dmin(double a, double b)

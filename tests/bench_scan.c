@@ -29,12 +29,12 @@ static double Now(void)
 static void Scenario(const char *name, int kind)
 {
     const double dt = 1e-3;
-    MotionLimits base;
+    MotionConstraints base;
     TestSeed(900 + (uint64_t)kind);
     TestRandomParameters(&base, 0.1, 1.0, 0.1, 1.0);
     TestWindowFor(&base, dt);
     TestVelocityWindowFor(&base, dt);
-    MotionLimits p = base;
+    MotionConstraints p = base;
     if (kind != 0)
     {
         p.PositiveLimit = 5.0 * base.MaxVelocity;

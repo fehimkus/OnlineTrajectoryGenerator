@@ -21,7 +21,7 @@ enum { END_AT_LIMIT, END_AT_TARGET, END_MOVING_IN, END_STANDING };
 
 typedef struct
 {
-    MotionLimits p;
+    MotionConstraints p;
     MotionState st;
     MotionCommand cmd;
     double dt;
@@ -93,7 +93,7 @@ static void Allow(Run *r)
     r->allowed_u = fmax(r->limit_u, U(r) + fmax(0.0, OutwardReach(r)));
 }
 
-static void Init(Run *r, const MotionLimits *p, double side, double dt)
+static void Init(Run *r, const MotionConstraints *p, double side, double dt)
 {
     r->p = *p;
     r->dt = dt;
@@ -124,7 +124,7 @@ static int Scan(Run *r)
 // at MaxVelocity: a slow one used to arrive inside the watched second and fail its end
 static double Budget(const Run *r, double dist)
 {
-    const MotionLimits *p = &r->p;
+    const MotionConstraints *p = &r->p;
     const double speed = ((r->cmd.Type == MOTION_COMMAND_VELOCITY) && (r->cmd.Target != 0.0)) ? fmin(p->MaxVelocity, fabs(r->cmd.Target)) : p->MaxVelocity;
     return (dist / speed) + (10.0 * p->MaxVelocity / fmin(p->MaxAcceleration, p->MaxDeceleration))
            + (10.0 * fmax(p->MaxAcceleration, p->MaxDeceleration) / p->Jerk) + (10.0 * fabs(r->st.Acceleration) / p->Jerk) + 2.0;
@@ -213,7 +213,7 @@ static void TallyAdd(Tally *sum, const Tally *tl)
 }
 
 // a state the parameters allow: its acceleration does not already carry the velocity past MaxVelocity
-static MotionState RandomState(const MotionLimits *p)
+static MotionState RandomState(const MotionConstraints *p)
 {
     if (TestUniform() < 0.3) return (MotionState){ 0.0, 0.0, 0.0, 0.0 };
     for (;;)
@@ -225,9 +225,9 @@ static MotionState RandomState(const MotionLimits *p)
     }
 }
 
-static MotionLimits RandomParameters(double dt)
+static MotionConstraints RandomParameters(double dt)
 {
-    MotionLimits p;
+    MotionConstraints p;
     TestRandomParameters(&p, 0.05, 1.0, 0.03, 0.5);      // jerk ramps of 30 scans and more: the granularity regime is not under test here
     TestWindowFor(&p, dt);
     TestVelocityWindowFor(&p, dt);
@@ -256,7 +256,7 @@ int main(int argc, char **argv)
             for (long i = 0; i < n_cases; i++)
             {
                 if (!TestCase((c * 2) + sd, i)) continue;
-                const MotionLimits p = RandomParameters(dt);
+                const MotionConstraints p = RandomParameters(dt);
                 Run r;
                 Init(&r, &p, SIDES[sd], dt);
                 const MotionState s = RandomState(&p);
@@ -301,7 +301,7 @@ int main(int argc, char **argv)
         for (long i = 0; i < n_cases; i++)
         {
             if (!TestCase((((w * 7) + c) * 2) + sd, i)) continue;
-            const MotionLimits p = RandomParameters(dt);
+            const MotionConstraints p = RandomParameters(dt);
             Run r;
             Init(&r, &p, SIDES[sd], dt);
             const double jog = TestLogUniform(0.2, 1.0) * p.MaxVelocity;
@@ -356,7 +356,7 @@ int main(int argc, char **argv)
         for (long i = 0; i < n_cases; i++)
         {
             if (!TestCase((c * 2) + sd, i)) continue;
-            const MotionLimits p = RandomParameters(dt);
+            const MotionConstraints p = RandomParameters(dt);
             Run r;
             Init(&r, &p, SIDES[sd], dt);
             MotionState s;
@@ -390,7 +390,7 @@ int main(int argc, char **argv)
         for (long i = 0; i < n_cases; i++)
         {
             if (!TestCase((c * 2) + sd, i)) continue;
-            const MotionLimits p = RandomParameters(dt);
+            const MotionConstraints p = RandomParameters(dt);
             Run r;
             Init(&r, &p, SIDES[sd], dt);
             SetLimit(&r, 1e9);

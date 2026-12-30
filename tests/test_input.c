@@ -65,12 +65,12 @@ static const double AXES[2][4] = { { 100.0, 1000.0, 1000.0, 10000.0 }, { 100.0, 
 // axis ax: the two fixed ones with the default windows, then random ones (each its own stream of the
 // run seed, so every section sees the same axis under the same index) with windows wider than one
 // scan of full jerk
-static MotionLimits Axis(long ax)
+static MotionConstraints Axis(long ax)
 {
-    MotionLimits p;
+    MotionConstraints p;
     if (ax < 2)
     {
-        MotionLimitsInit(&p);
+        MotionConstraintsInit(&p);
         p.MaxVelocity = AXES[ax][0]; p.MaxAcceleration = AXES[ax][1]; p.MaxDeceleration = AXES[ax][2]; p.Jerk = AXES[ax][3];
         return p;
     }
@@ -82,7 +82,7 @@ static MotionLimits Axis(long ax)
 }
 
 // scans to watch a brake to a stop: 3 s, or longer for an axis that brakes slower
-static long BrakeScans(const MotionLimits *p, double dt)
+static long BrakeScans(const MotionConstraints *p, double dt)
 {
     return (long)fmax(3000.0, (3.0 * ((p->MaxVelocity / p->MaxDeceleration) + (2.0 * fmax(p->MaxAcceleration, p->MaxDeceleration) / p->Jerk))) / dt);
 }
@@ -91,13 +91,13 @@ static long BrakeScans(const MotionLimits *p, double dt)
 // axis past zero (a^2 < 2*jerk*v), speeding up from 0.3 x it does not carry it past MaxVelocity. on a
 // slow jerk 0.8 x the acceleration parameter does both, and then no brake keeps the travel inside the
 // entry brake distance: physics, not the core (the two fixed axes are far from it, unchanged)
-static double EntryAcceleration(const MotionLimits *p)
+static double EntryAcceleration(const MotionConstraints *p)
 {
     return fmin(0.8 * fmin(p->MaxAcceleration, p->MaxDeceleration), 0.9 * sqrt(1.4 * p->Jerk * p->MaxVelocity));
 }
 
 // a plain rest-to-rest move, 20 s: the warnings it reported on any scan, its errors, how far past the target it went
-static void PlainMove(TestRules *rules, MotionLimits q, double target, double dt, unsigned int *seen, int *errors, double *past)
+static void PlainMove(TestRules *rules, MotionConstraints q, double target, double dt, unsigned int *seen, int *errors, double *past)
 {
     if (dt < 1e-3)      // a finer scan: windows that fit it, as a random axis gets them for 1 ms
     {
@@ -165,7 +165,7 @@ int main(int argc, char **argv)
         for (long ax = 0; ax < n_ax; ax++)
         {
             if (!TestCase(0, ax)) continue;
-            MotionLimits p = Axis(ax);
+            MotionConstraints p = Axis(ax);
             p.NegativeLimit = bc->neg;
             p.PositiveLimit = bc->pos;
 
@@ -239,7 +239,7 @@ int main(int argc, char **argv)
             for (int c = 0; c < 2; c++)
             {
                 if (!TestCase(f, (((ax * 3) + b) * 2) + c)) continue;
-                const MotionLimits p = Axis(ax);
+                const MotionConstraints p = Axis(ax);
                 const double a_on = EntryAcceleration(&p);
                 const MotionState good[3] = { { 10.0, 0.0, 0.0, 0.0 }, { 10.0, 0.6 * p.MaxVelocity, 0.0, 0.0 }, { 10.0, 0.3 * p.MaxVelocity, a_on, 0.0 } };
                 const MotionCommand cmd = { c ? MOTION_COMMAND_VELOCITY : MOTION_COMMAND_POSITION, 50.0 };
@@ -321,10 +321,10 @@ int main(int argc, char **argv)
         const double dt = 1e-3;
         for (long ax = 0; ax < n_ax; ax++)
         {
-            const MotionLimits p = Axis(ax);
+            const MotionConstraints p = Axis(ax);
             const double a_on = EntryAcceleration(&p);
             const long n_hold = BrakeScans(&p, dt);
-            MotionLimits hold = p;
+            MotionConstraints hold = p;
             hold.MaxVelocity = 0.0;     // the rules judge a hold on InVelocityWindow: a settling velocity above the core's own resolution and growing fails
             for (int sg = -1; sg <= 1; sg += 2)
             for (int e = 0; e < 3; e++)
@@ -395,7 +395,7 @@ int main(int argc, char **argv)
         for (int c = 0; c < 2; c++)
         {
             if (!TestCase(b, (((ax * 3) + moment) * 2) + c)) continue;
-            MotionLimits p = Axis(ax);
+            MotionConstraints p = Axis(ax);
             p.NegativeLimit = -20.0 * p.MaxVelocity;
             p.PositiveLimit = 20.0 * p.MaxVelocity;
             const MotionCommand cmd = c ? (MotionCommand){ MOTION_COMMAND_VELOCITY, p.MaxVelocity }
@@ -410,7 +410,7 @@ int main(int argc, char **argv)
                 if (there) break;
                 TestStep(&before, &st, &p, &cmd, dt);
             }
-            MotionLimits bad = p;
+            MotionConstraints bad = p;
             double *slot[8] = { &bad.MaxVelocity, &bad.MaxAcceleration, &bad.MaxDeceleration, &bad.Jerk,
                                 &bad.NegativeLimit, &bad.PositiveLimit, &bad.InPositionWindow, &bad.InVelocityWindow };
             *slot[BROKEN[b].field] = BROKEN[b].value;
@@ -427,7 +427,7 @@ int main(int argc, char **argv)
             {
                 const TrajectoryStep step = TestStep(&r, &st, &bad, &cmd, dt);
                 reported &= (step.Error == 1) && (step.ErrorId == BROKEN[b].id);
-                const MotionLimits *lv = &step.State.LastValidLimits;
+                const MotionConstraints *lv = &step.State.LastValidLimits;
                 kept &= (lv->MaxVelocity == p.MaxVelocity) && (lv->MaxAcceleration == p.MaxAcceleration)
                         && (lv->MaxDeceleration == p.MaxDeceleration) && (lv->Jerk == p.Jerk)
                         && (lv->NegativeLimit == p.NegativeLimit) && (lv->PositiveLimit == p.PositiveLimit)
@@ -454,12 +454,12 @@ int main(int argc, char **argv)
     // still brake it, software limits off
     if (TestPart())
     {
-        MotionLimits p;
-        MotionLimitsInit(&p);
+        MotionConstraints p;
+        MotionConstraintsInit(&p);
         p.MaxVelocity = 100.0; p.MaxAcceleration = 1000.0; p.MaxDeceleration = 1000.0; p.Jerk = 10000.0;
         const MotionState s0 = { 10.0, 60.0, 0.0, 0.0, { 0 } };
         const MotionCommand cmd = { MOTION_COMMAND_POSITION, 500.0 };
-        MotionLimits bad = p;
+        MotionConstraints bad = p;
         bad.Jerk = NAN;
         const TrajectoryStep f = GenerateTrajectory(&s0, &bad, &cmd, 1e-3);
         TEST_EXPECT(f.Error && (f.ErrorId == MOTION_ERROR_JERK) && (f.Warnings & MOTION_WARNING_FROZEN)
@@ -479,13 +479,13 @@ int main(int argc, char **argv)
     // then says so - counted as info
     if (TestPart())
     {
-        MotionLimits p;
-        MotionLimitsInit(&p);
+        MotionConstraints p;
+        MotionConstraintsInit(&p);
         p.MaxVelocity = 100.0; p.MaxAcceleration = 1000.0; p.MaxDeceleration = 1000.0; p.Jerk = 10000.0;
-        MotionLimits lim = p;
+        MotionConstraints lim = p;
         lim.NegativeLimit = -100.0;
         lim.PositiveLimit = 100.0;
-        typedef struct { const char *name; MotionState s; const MotionLimits *l; MotionCommand c; unsigned int bit; } StatusCase;
+        typedef struct { const char *name; MotionState s; const MotionConstraints *l; MotionCommand c; unsigned int bit; } StatusCase;
         const StatusCase CASES_ST[] =
         {
             { "target clamped", { 0.0, 0.0, 0.0, 0.0, { 0 } }, &lim, { MOTION_COMMAND_POSITION, 500.0 }, MOTION_WARNING_TARGET_CLAMPED },
@@ -523,7 +523,7 @@ int main(int argc, char **argv)
         for (int sg = -1; sg <= 1; sg += 2)
         {
             if (!TestCase(0, (((ax * 4) + t) * 2) + ((sg + 1) / 2))) continue;
-            const MotionLimits q = Axis(ax);
+            const MotionConstraints q = Axis(ax);
             TestRules r = { 0 };
             TestNewMove(&r);
             const MotionCommand cmd = { MOTION_COMMAND_POSITION, sg * TARGETS[t] * (q.MaxVelocity / 100.0) };
@@ -569,6 +569,88 @@ int main(int argc, char **argv)
         TEST_INFO("%-40s short ramp, passed the target and reported it in %d moves", "plain moves report nothing", granular);
         TEST_INFO("%-40s FALLBACK / FORCED_OVERSHOOT at 1 ms, gone at 0.1 ms (granularity) in %d moves", "plain moves report nothing", rescaled);
         TEST_INFO("%-40s PARK_STEP on a velocity window under two scans of jerk in %d moves", "plain moves report nothing", park_said);
+    }
+
+    // a feed hold with the axis outside a software limit, 0.05 x MaxVelocity (mm) or half a window past
+    // it: it may not drive back, so it stops where it can and stands there - parked, not a bit of the
+    // state changing, InVelocity (told to stand, standing), OUTSIDE_LIMIT still said while it is outside.
+    // it used to never park: the jerk flipped sign every scan. released, it drives back to the limit
+    if (TestPart())
+    {
+        TestRate held = { 0 }, freed = { 0 };
+        TestRuleRates rules = { 0 };
+        TestRules total = { 0 };
+        const double dt = 1e-3;
+        for (long ax = 0; ax < n_ax; ax++)
+        {
+            const MotionConstraints axis = Axis(ax);
+            const double a_on = EntryAcceleration(&axis);
+            const long n_hold = BrakeScans(&axis, dt);
+            const double v_max = axis.MaxVelocity;
+            MotionConstraints p = axis;
+            p.NegativeLimit = -v_max;
+            p.PositiveLimit = v_max;
+            MotionConstraints hold = p;
+            hold.MaxVelocity = 0.0;
+            for (int sg = -1; sg <= 1; sg += 2)
+            for (int far = 0; far < 2; far++)
+            for (int e = 0; e < 5; e++)
+            for (int c = 0; c < 2; c++)
+            {
+                if (!TestCase(0, (((((ax * 2) + ((sg + 1) / 2)) * 2 + far) * 5) + e) * 2 + c)) continue;
+                const double out = far ? (0.05 * v_max) : (0.5 * p.InPositionWindow);
+                const double entry[5][2] = { { 0.0, 0.0 }, { 0.6 * v_max, 0.0 }, { 0.3 * v_max, a_on }, { -0.7 * v_max, a_on }, { -0.3 * v_max, -a_on } };     // standing, outwards, outwards speeding up, inwards braking, inwards speeding up
+                const MotionState s0 = { sg * (v_max + out), sg * entry[e][0], sg * entry[e][1], 0.0, { 0 } };
+                const MotionCommand cmd = c ? (MotionCommand){ MOTION_COMMAND_VELOCITY, sg * v_max }
+                                            : (MotionCommand){ MOTION_COMMAND_POSITION, sg * 10.0 * v_max };
+                const double brake = BrakeDistance(s0.Velocity, s0.Acceleration, p.MaxDeceleration, p.Jerk);
+                const double band = TestGranularity(p.Jerk, dt, TestStopTime(s0.Velocity, s0.Acceleration, p.MaxDeceleration, p.Jerk));
+                TestRules r = { 0 };
+                TestNewMove(&r);
+                MotionState st = s0;
+                int error = 0, moved = 0, unsaid = 0;
+                double travel = 0.0;
+                for (long n = 0; n < n_hold; n++)
+                {
+                    const TrajectoryStep step = TestStep(&r, &st, &hold, &cmd, dt);
+                    error |= step.Error;
+                    travel = fmax(travel, fabs(st.Position - s0.Position));
+                }
+                const MotionState stood = st;
+                for (int n = 0; n < 1000; n++)
+                {
+                    const TrajectoryStep step = TestStep(&r, &st, &hold, &cmd, dt);
+                    const int outside = ((fabs(st.Position) - v_max) > p.InPositionWindow);
+                    moved += (step.Jerk != 0.0) || (st.Position != stood.Position) || (st.Velocity != 0.0) || (st.Acceleration != 0.0);
+                    unsaid += !step.InVelocity || step.InPosition || (((step.Warnings & MOTION_WARNING_OUTSIDE_LIMIT) != 0u) != outside);
+                }
+                const double excess = travel - brake;
+                const int held_ok = !error && (moved == 0) && (unsaid == 0) && (excess <= (band + 1e-9));
+                TestRateRun(&held, held_ok, (double)moved);
+                if (!held_ok)
+                    TestDetail(&held, "axis %ld %g mm outside, v %.4g a %.4g %s: error %d, moved in %d of 1000 scans, flags wrong in %d, travel %.6g of %.6g", ax, out, s0.Velocity, s0.Acceleration, c ? "velocity" : "position", error, moved, unsaid, travel, brake);
+
+                // released: back to the limit it is past, or on to it from inside, and parked there
+                const double way = fabs(fabs(st.Position) - v_max);
+                const double slow = fmin(p.MaxAcceleration, p.MaxDeceleration), hard = fmax(p.MaxAcceleration, p.MaxDeceleration);
+                const long n_free = 1000 + (long)((3.0 * ((way / v_max) + (2.0 * ((v_max / slow) + (hard / p.Jerk))))) / dt);
+                int parked = 0;
+                for (long n = 0; (n < n_free) && !parked; n++)
+                {
+                    const TrajectoryStep step = TestStep(&r, &st, &p, &cmd, dt);
+                    parked = (step.Jerk == 0.0) && (st.Velocity == 0.0) && (st.Acceleration == 0.0) && !step.InPosition
+                             && (fabs(st.Position - (sg * v_max)) < p.InPositionWindow);
+                }
+                TestRulesJudge(&rules, &r);
+                TestRulesAdd(&total, &r);
+                TestRateRun(&freed, parked, fabs(st.Position - (sg * v_max)));
+                if (!parked)
+                    TestDetail(&freed, "axis %ld released at %.9g, limit %.9g: x %.9g v %.4g a %.4g after %ld scans", ax, stood.Position, sg * v_max, st.Position, st.Velocity, st.Acceleration, n_free);
+            }
+        }
+        TestRateReport("feed hold outside a limit", "runs", "stopped where it could, parked there, OUTSIDE_LIMIT said", "scans moved", &held, 1);
+        TestRateReport("feed hold outside a limit, released", "runs", "parked on the limit", "mm", &freed, 1);
+        TestRuleRatesReport("feed hold outside a limit:", "runs", &rules, &total);
     }
 
     return TestDone();

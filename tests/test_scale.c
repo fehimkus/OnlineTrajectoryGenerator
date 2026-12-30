@@ -24,10 +24,10 @@ typedef struct
 static double ref_x[MAX_SCANS];
 
 // runs the move from offset with every length times scale; with record set it keeps the positions
-static Track RunMove(const MotionLimits *base, double dist, double offset, double scale, double dt, int record, long ref_scans, long max_scans)
+static Track RunMove(const MotionConstraints *base, double dist, double offset, double scale, double dt, int record, long ref_scans, long max_scans)
 {
     Track r = { -1, 0.0, 0.0, 0.0, 0, { 0 } };
-    MotionLimits p = *base;
+    MotionConstraints p = *base;
     p.MaxVelocity *= scale;
     p.MaxAcceleration *= scale;
     p.MaxDeceleration *= scale;
@@ -52,7 +52,7 @@ static Track RunMove(const MotionLimits *base, double dist, double offset, doubl
 }
 
 // the reference: the move at zero in mm, positions kept. 0 when it never parks (nothing to compare)
-static int Reference(MotionLimits *p, double *dist, Track *ref, double dt)
+static int Reference(MotionConstraints *p, double *dist, Track *ref, double dt)
 {
     TestRandomParameters(p, 0.05, 2.0, 0.03, 1.0);
     TestWindowFor(p, dt);
@@ -82,7 +82,7 @@ int main(int argc, char **argv)
         for (long i = 0; i < n; i++)
         {
             if (!TestCase(0, i)) continue;
-            MotionLimits p;
+            MotionConstraints p;
             double dist;
             Track ref;
             if (!Reference(&p, &dist, &ref, dt)) continue;
@@ -122,7 +122,7 @@ int main(int argc, char **argv)
         for (long i = 0; i < n; i++)
         {
             if (!TestCase(0, i)) continue;
-            MotionLimits p;
+            MotionConstraints p;
             double dist;
             Track ref;
             if (!Reference(&p, &dist, &ref, dt)) continue;
@@ -143,7 +143,7 @@ int main(int argc, char **argv)
         for (long i = 0; i < n; i++)
         {
             if (!TestCase(0, i)) continue;
-            MotionLimits p;
+            MotionConstraints p;
             double dist;
             Track ref;
             if (!Reference(&p, &dist, &ref, dt)) continue;

@@ -59,6 +59,7 @@ int test_scale_main(int argc, char **argv);
 int test_velocity_main(int argc, char **argv);
 int test_retarget_main(int argc, char **argv);
 int test_fuzz_main(int argc, char **argv);
+int test_filter_main(int argc, char **argv);
 
 typedef struct
 {
@@ -87,6 +88,7 @@ static const Test TESTS[] =
     { "test_velocity", test_velocity_main, 0 },
     { "test_retarget", test_retarget_main, 1 },
     { "test_fuzz", test_fuzz_main, 1 },
+    { "test_filter", test_filter_main, 0 },
 };
 #define N_TESTS ((int)(sizeof(TESTS) / sizeof(TESTS[0])))
 #define MAX_PARTS 64

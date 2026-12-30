@@ -77,7 +77,7 @@ static int test_case_dt_notes = 0;
 static int test_case_ja_notes = 0;
 static int test_case_da_notes = 0;
 static MotionState test_case_last;      // what the last scan handed out
-static MotionLimits test_case_lim;      // what it was handed
+static MotionConstraints test_case_lim;      // what it was handed
 static MotionCommand test_case_cmd;
 static double test_case_dt = 0.0;
 static double test_case_target = 0.0;   // the position target being watched, and the side the axis came from
@@ -276,9 +276,9 @@ static void TestUsage(void)
 // ---------------------------------------------------------------------------------------------
 
 // motion parameters drawn independently: velocity ramp v/a and jerk ramp a/j each between the bounds (s)
-static void TestRandomParameters(MotionLimits *p, double ramp_v_lo, double ramp_v_hi, double ramp_j_lo, double ramp_j_hi)
+static void TestRandomParameters(MotionConstraints *p, double ramp_v_lo, double ramp_v_hi, double ramp_j_lo, double ramp_j_hi)
 {
-    MotionLimitsInit(p);
+    MotionConstraintsInit(p);
     p->MaxVelocity = TestLogUniform(1.0, 1000.0);
     p->MaxAcceleration = p->MaxVelocity / TestLogUniform(ramp_v_lo, ramp_v_hi);
     p->MaxDeceleration = p->MaxVelocity / TestLogUniform(ramp_v_lo, ramp_v_hi);
@@ -286,13 +286,13 @@ static void TestRandomParameters(MotionLimits *p, double ramp_v_lo, double ramp_
 }
 
 // the in position window has to be wider than what one scan of full jerk moves, or the axis hunts
-static void TestWindowFor(MotionLimits *p, double dt)
+static void TestWindowFor(MotionConstraints *p, double dt)
 {
     p->InPositionWindow = fmax(1e-4, 10.0 * p->Jerk * dt * dt * dt);
 }
 
 // the same for the velocity window: one scan of full jerk changes the velocity by jerk*dt^2/2
-static void TestVelocityWindowFor(MotionLimits *p, double dt)
+static void TestVelocityWindowFor(MotionConstraints *p, double dt)
 {
     p->InVelocityWindow = fmax(1e-3, 10.0 * p->Jerk * dt * dt);
 }
@@ -374,7 +374,7 @@ static double TestReferenceBrake(double v, double a, double max_dec, double jerk
 // a_turn = sqrt(a^2 - 2*jerk*|v|) still on and comes back as far as BrakeDistance(0, a_turn). on
 // the hardest jerk and deceleration the core may use: the parameter, or the JerkApplicable /
 // DecelerationApplicable the state carries in (a lowered one is not taken over while it would not stop)
-static double TestStopReach(const MotionState *st, const MotionLimits *p, double target)
+static double TestStopReach(const MotionState *st, const MotionConstraints *p, double target)
 {
     const double jerk = (isfinite(st->JerkApplicable) && (st->JerkApplicable > p->Jerk)) ? st->JerkApplicable : p->Jerk;
     const double dec = (isfinite(st->DecelerationApplicable) && (st->DecelerationApplicable > p->MaxDeceleration)) ? st->DecelerationApplicable : p->MaxDeceleration;
@@ -392,7 +392,7 @@ static double TestStopReach(const MotionState *st, const MotionLimits *p, double
 // (+1: the axis came from above the target, -1: from below). on the near side it is the stop reach
 // beyond the target, the way back after a turn included; already past it, how far past it is plus the
 // stop still running further out - a parameter changed after a forced overshoot can force more of it
-static double TestStopPast(const MotionState *st, const MotionLimits *p, double target, double side)
+static double TestStopPast(const MotionState *st, const MotionConstraints *p, double target, double side)
 {
     const double past_now = -side * (st->Position - target);
     if (past_now <= 0.0) return TestStopReach(st, p, target) - fabs(target - st->Position);
@@ -405,7 +405,7 @@ static double TestStopPast(const MotionState *st, const MotionLimits *p, double 
 // ramps just over 20 scans, 1.2-8.8 windows at 1 ms, 0 at 0.1 ms
 #define TEST_PAST_TOL 4e-4
 
-static double TestPastTol(const MotionLimits *p)
+static double TestPastTol(const MotionConstraints *p)
 {
     return fmax(p->InPositionWindow, TEST_PAST_TOL);
 }
@@ -475,7 +475,7 @@ static double TestSettlingVelocity(MotionState s, double jerk)
 // the envelope the core is meant for (CLAUDE.md, Open), under one scan the rules' granularity regime
 #define TEST_RAMP_SCANS_OK 20.0
 
-static double TestRampScans(const MotionLimits *p, double jerk_app, double dt)
+static double TestRampScans(const MotionConstraints *p, double jerk_app, double dt)
 {
     const double jerk = fmax(p->Jerk, jerk_app);
     double acc = fmin(p->MaxAcceleration, p->MaxDeceleration);
@@ -483,7 +483,7 @@ static double TestRampScans(const MotionLimits *p, double jerk_app, double dt)
     return acc / (jerk * dt);
 }
 
-static int TestRampShort(const MotionLimits *p, double jerk_app, double dt)
+static int TestRampShort(const MotionConstraints *p, double jerk_app, double dt)
 {
     return (dt > 0.0) && (TestRampScans(p, jerk_app, dt) < TEST_RAMP_SCANS_OK);
 }
@@ -499,7 +499,7 @@ static void TestFmtState(char *b, size_t n, const MotionState *s)
     if ((s->DecelerationApplicable != 0.0) && (len > 0) && ((size_t)len < n)) snprintf(b + len, n - (size_t)len, " DecelerationApplicable %.6g", s->DecelerationApplicable);
 }
 
-static void TestFmtLimits(char *b, size_t n, const MotionLimits *p)
+static void TestFmtLimits(char *b, size_t n, const MotionConstraints *p)
 {
     char lim[80];
     if (p->PositiveLimit > p->NegativeLimit) snprintf(lim, sizeof lim, "[%.10g, %.10g]", p->NegativeLimit, p->PositiveLimit);
@@ -516,7 +516,7 @@ static void TestFmtCommand(char *b, size_t n, const MotionCommand *c)
 }
 
 // "MaxVelocity 100 -> 20, Jerk 1e4 -> 2e3": every field of the set that changed
-static int TestFmtChanges(char *b, size_t n, const MotionLimits *o, const MotionLimits *p)
+static int TestFmtChanges(char *b, size_t n, const MotionConstraints *o, const MotionConstraints *p)
 {
     static const char *NAME[8] = { "MaxVelocity", "MaxAcceleration", "MaxDeceleration", "Jerk", "NegativeLimit", "PositiveLimit", "InPositionWindow", "InVelocityWindow" };
     const double from[8] = { o->MaxVelocity, o->MaxAcceleration, o->MaxDeceleration, o->Jerk, o->NegativeLimit, o->PositiveLimit, o->InPositionWindow, o->InVelocityWindow };
@@ -534,7 +534,7 @@ static int TestFmtChanges(char *b, size_t n, const MotionLimits *o, const Motion
 // changed: TEST_CHANGED_* bits
 enum { TEST_CHANGED_START = 1, TEST_CHANGED_STATE = 2, TEST_CHANGED_LIMITS = 4, TEST_CHANGED_COMMAND = 8, TEST_CHANGED_PERIOD = 16 };
 
-static unsigned int TestJournalScan(const MotionState *st, const MotionLimits *p, const MotionCommand *cmd, double dt)
+static unsigned int TestJournalScan(const MotionState *st, const MotionConstraints *p, const MotionCommand *cmd, double dt)
 {
     char state[160];
     unsigned int changed = 0u;
@@ -593,7 +593,7 @@ static unsigned int TestJournalScan(const MotionState *st, const MotionLimits *p
 
 // where a scan took the axis: past its position target and back, past a software limit and back -
 // when it crossed, at what velocity and acceleration, and how far it went before it turned
-static void TestJournalWhere(const MotionState *s0, const MotionState *s1, const MotionLimits *p, const MotionCommand *cmd)
+static void TestJournalWhere(const MotionState *s0, const MotionState *s1, const MotionConstraints *p, const MotionCommand *cmd)
 {
     // the jerk the core solves with: raised to keep an old one, lowered back to the parameter
     if ((test_case_ja_notes < 8) && (s1->JerkApplicable != s0->JerkApplicable) && (s0->JerkApplicable > 0.0)
@@ -687,7 +687,7 @@ static double TestMin(double a, double b) { return (b < a) ? b : a; }      // th
 static double TestMax(double a, double b) { return (a < b) ? b : a; }
 
 // the first broken field of the four motion parameters, in the order ErrorId names them
-static MotionErrorId TestMotionParametersError(const MotionLimits *l)
+static MotionErrorId TestMotionParametersError(const MotionConstraints *l)
 {
     if (!(isfinite(l->MaxVelocity) && (l->MaxVelocity >= 0.0))) return MOTION_ERROR_MAX_VELOCITY;
     if (!(isfinite(l->MaxAcceleration) && (l->MaxAcceleration > 0.0))) return MOTION_ERROR_MAX_ACCELERATION;
@@ -696,7 +696,7 @@ static MotionErrorId TestMotionParametersError(const MotionLimits *l)
     return MOTION_ERROR_NONE;
 }
 
-static MotionErrorId TestLimitsError(const MotionLimits *l)
+static MotionErrorId TestLimitsError(const MotionConstraints *l)
 {
     const MotionErrorId e = TestMotionParametersError(l);
     if (e != MOTION_ERROR_NONE) return e;
@@ -716,13 +716,13 @@ typedef struct
     int frozen;
     MotionErrorId error;
     int limits_valid;           // the set handed in was valid as a whole
-    MotionLimits lim;           // the set the scan runs on
+    MotionConstraints lim;           // the set the scan runs on
     MotionCommand cmd;          // the command it runs
     double jerk_in;             // the JerkApplicable it runs from
     double dec_in;              // the DecelerationApplicable it runs from
 } TestScanInput;
 
-static int TestStopLimits(const MotionState *s, const MotionLimits *p, MotionLimits *out)
+static int TestStopLimits(const MotionState *s, const MotionConstraints *p, MotionConstraints *out)
 {
     if (TestLimitsError(&s->LastValidLimits) == MOTION_ERROR_NONE)
     {
@@ -731,8 +731,8 @@ static int TestStopLimits(const MotionState *s, const MotionLimits *p, MotionLim
     }
     if (TestMotionParametersError(p) == MOTION_ERROR_NONE)
     {
-        MotionLimits d;
-        MotionLimitsInit(&d);
+        MotionConstraints d;
+        MotionConstraintsInit(&d);
         *out = *p;
         out->NegativeLimit = 0.0;
         out->PositiveLimit = 0.0;
@@ -743,7 +743,7 @@ static int TestStopLimits(const MotionState *s, const MotionLimits *p, MotionLim
     return 0;
 }
 
-static TestScanInput TestExpectInput(const MotionState *s, const MotionLimits *p, const MotionCommand *c, double dt)
+static TestScanInput TestExpectInput(const MotionState *s, const MotionConstraints *p, const MotionCommand *c, double dt)
 {
     TestScanInput in;
     const MotionErrorId lerr = TestLimitsError(p);
@@ -889,7 +889,7 @@ static void TestStatusBad(TestRules *r, const char *what, const MotionState *s0,
 
 // the outputs as the contract says, and what the scan has to do: park (and how), or follow its jerk.
 // returns 1 when the scan parked or froze (its state may step), 0 when it has to follow the jerk
-static int TestCheckContract(TestRules *r, const TestScanInput *in, const MotionState *s0, const MotionLimits *handed,
+static int TestCheckContract(TestRules *r, const TestScanInput *in, const MotionState *s0, const MotionConstraints *handed,
                              const TrajectoryStep *step, double dt)
 {
     const MotionState *s1 = &step->State;
@@ -898,7 +898,7 @@ static int TestCheckContract(TestRules *r, const TestScanInput *in, const Motion
     // bookkeeping, every scan: the error, the last valid set and JerkApplicable
     if ((step->Error != (in->error != MOTION_ERROR_NONE)) || (step->ErrorId != in->error))
         snprintf(bad, sizeof bad, "Error %d / ErrorId %d, expected %d", step->Error, (int)step->ErrorId, (int)in->error);
-    else if (memcmp(&s1->LastValidLimits, in->limits_valid ? handed : &s0->LastValidLimits, sizeof(MotionLimits)) != 0)
+    else if (memcmp(&s1->LastValidLimits, in->limits_valid ? handed : &s0->LastValidLimits, sizeof(MotionConstraints)) != 0)
         snprintf(bad, sizeof bad, "LastValidLimits not %s", in->limits_valid ? "the set handed in" : "carried on");
     else if (memcmp(&s1->LastValidJerkApplicable, in->frozen ? &s0->LastValidJerkApplicable : &s1->JerkApplicable, sizeof(double)) != 0)
         snprintf(bad, sizeof bad, "LastValidJerkApplicable %.6g", s1->LastValidJerkApplicable);
@@ -920,7 +920,7 @@ static int TestCheckContract(TestRules *r, const TestScanInput *in, const Motion
         return 1;
     }
 
-    const MotionLimits *L = &in->lim;
+    const MotionConstraints *L = &in->lim;
     const double x0 = s0->Position, v0 = s0->Velocity, a0 = s0->Acceleration;
 
     if (dt == 0.0)      // nothing moves, the brake distance is still handed out, on the parameter
@@ -990,7 +990,8 @@ static int TestCheckContract(TestRules *r, const TestScanInput *in, const Motion
     else
     {
         const double vcmd = TestMax(-L->MaxVelocity, TestMin(L->MaxVelocity, in->cmd.Target));
-        const int outside_pos = (x0 > L->PositiveLimit), outside_neg = (x0 < L->NegativeLimit);
+        const int hold = (L->MaxVelocity == 0.0);        // a feed hold stands where it stops, outside a limit too: it may not drive back
+        const int outside_pos = !hold && (x0 > L->PositiveLimit), outside_neg = !hold && (x0 < L->NegativeLimit);
         if (vcmd != in->cmd.Target) warn |= MOTION_WARNING_VELOCITY_CLAMPED;
         if (limits_on && ((vcmd != 0.0) || outside_pos || outside_neg))      // standing at the limit a jog runs at, or a command of 0 came back to
         {
@@ -1003,7 +1004,7 @@ static int TestCheckContract(TestRules *r, const TestScanInput *in, const Motion
         if (!park && (fabs(v0 - vcmd) < vwin) && TestRestWithin(v0 - vcmd, a0, J, dt))      // at velocity, while the limits allow another scan of it
         {
             int may = 1;
-            if (limits_on)
+            if (limits_on && !hold)
             {
                 const double brake_cmd = BrakeDistance(vcmd, 0.0, D, J);
                 const double stop = x0 + (vcmd * dt) + ((vcmd < 0.0) ? -brake_cmd : brake_cmd);
@@ -1061,7 +1062,7 @@ static void TestCheckKinematics(TestRules *r, const MotionState *s0, const Traje
 // on. the jerk is judged against State.JerkApplicable, the bound the core reports it solved the scan
 // with, and that bound may not exceed the jerk the scan came in with; how far it was raised above
 // the parameter is counted, and so is a raise above every jerk the move was ever given
-static void TestCheckScan(TestRules *r, const MotionLimits *handed, const MotionCommand *cmd, MotionState s0, const TrajectoryStep *step, double dt)
+static void TestCheckScan(TestRules *r, const MotionConstraints *handed, const MotionCommand *cmd, MotionState s0, const TrajectoryStep *step, double dt)
 {
     const MotionState s1 = step->State;
     const TestScanInput in = TestExpectInput(&s0, handed, cmd, dt);
@@ -1071,7 +1072,7 @@ static void TestCheckScan(TestRules *r, const MotionLimits *handed, const Motion
     if (in.frozen || (dt == 0.0)) return;
     if (!parked) TestCheckKinematics(r, &s0, step, dt);
 
-    const MotionLimits *p = &in.lim;
+    const MotionConstraints *p = &in.lim;
     const double jerk = step->Jerk;
     const double jerk_app = s1.JerkApplicable;
 
@@ -1162,7 +1163,7 @@ static void TestCheckScan(TestRules *r, const MotionLimits *handed, const Motion
 // ---------------------------------------------------------------------------------------------
 
 // before the scan: what the hardest stop allows, again whenever the target, the parameters or the state changed
-static void TestWatchBefore(const MotionState *st, const MotionLimits *p, const MotionCommand *cmd, double dt, unsigned int changed)
+static void TestWatchBefore(const MotionState *st, const MotionConstraints *p, const MotionCommand *cmd, double dt, unsigned int changed)
 {
     const int usable = (TestLimitsError(p) == MOTION_ERROR_NONE) && (p->MaxVelocity > 0.0) && isfinite(dt) && (dt > 0.0)
                        && isfinite(st->Position) && isfinite(st->Velocity) && isfinite(st->Acceleration)
@@ -1273,7 +1274,7 @@ static double TestCaseGranularity(void)
 }
 
 // after the scan: past the target, past a limit, moved while parked
-static void TestWatchAfter(const TrajectoryStep *step, const MotionLimits *p, const MotionCommand *cmd, unsigned int changed)
+static void TestWatchAfter(const TrajectoryStep *step, const MotionConstraints *p, const MotionCommand *cmd, unsigned int changed)
 {
     const MotionState *s1 = &step->State;
     const double win = TestPastTol(p);
@@ -1305,7 +1306,7 @@ static void TestWatchAfter(const TrajectoryStep *step, const MotionLimits *p, co
 }
 
 // a scan run and checked in one: the core called on the state, the state moved on, the scan judged
-static TrajectoryStep TestStep(TestRules *r, MotionState *st, const MotionLimits *p, const MotionCommand *cmd, double dt)
+static TrajectoryStep TestStep(TestRules *r, MotionState *st, const MotionConstraints *p, const MotionCommand *cmd, double dt)
 {
     const MotionState s0 = *st;
     const unsigned int changed = TestJournalScan(&s0, p, cmd, dt);

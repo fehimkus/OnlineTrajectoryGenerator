@@ -16,6 +16,7 @@ add_library(motioncore STATIC
     src/TrajectoryGenerator.c
     src/TrajectoryMath.h
     src/TrajectoryMath.c
+    src/TrajectoryFilter.h
 )
 
 target_include_directories(motioncore PUBLIC src)
@@ -37,6 +38,14 @@ endif()
 # always loads the lto plugin, so the tests link the core without lto themselves; clang's objects
 # need an lto aware link of every program that uses them (lld or the gold plugin) and broke the tests
 option(OTG_LTO "link time optimisation of the core, with gcc" ON)
+
+# the float filter of the two bisections (src/TrajectoryFilter.h). it switches itself on where the fpu is
+# single precision only (cortex-m4f, esp32) and changes no output bit; ON forces it on here too, slower on a
+# double fpu, to run every test through it: the reports have to read the same digit for digit
+option(OTG_FLOAT_FILTER "force the float filter on" OFF)
+if(OTG_FLOAT_FILTER)
+    target_compile_definitions(motioncore PRIVATE OTG_FLOAT_FILTER=1)
+endif()
 
 # line and branch coverage of the core over the tests: tests/coverage.sh builds with it
 option(OTG_COVERAGE "instrument the core for gcov" OFF)
